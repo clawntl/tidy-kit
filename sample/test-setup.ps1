@@ -5,6 +5,8 @@ $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'Only on a computer of the CI.' }
 
 $list = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
+$user = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+$admin = $user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $env:TIDY_SAMPLE_LOG = "$env:RUNNER_TEMP\started.txt"
 
 function Assert($what, $ok) {
@@ -39,7 +41,10 @@ foreach ($all in $false, $true) {
     Invoke-Setup $Setup "--silent $who --log=$env:RUNNER_TEMP\setup.log"
     Assert 'the program is there' (Test-Path $program)
     Assert 'its files too' (Test-Path "$folder\extra\note.txt")
-    if (-not $all) { Wait-Until 'it was started' { Test-Path $env:TIDY_SAMPLE_LOG } }
+    # An administrator's installer lets Explorer start the app, so that it is
+    # not one too: then it does not know where to write this file.
+    if ($admin) { Write-Host 'not checked: whether it was started' }
+    elseif (-not $all) { Wait-Until 'it was started' { Test-Path $env:TIDY_SAMPLE_LOG } }
     $shell = New-Object -ComObject WScript.Shell
     Assert 'the Start menu has it' ($shell.CreateShortcut("$menu\Tidy Sample.lnk").TargetPath -eq $program)
     $entry = Get-ItemProperty "$root\$list\TidySample"
