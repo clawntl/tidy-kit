@@ -15,6 +15,12 @@ eframe = { version = "0.38.1", default-features = false, features = ["accesskit"
 egui_kittest = "0.38.1"
 tidy-theme = { path = "crates/tidy-theme", version = "0.1.0" }
 
+# For `tidy-setup`, which is in every installer: small.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

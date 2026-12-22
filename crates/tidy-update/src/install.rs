@@ -10,8 +10,9 @@ use crate::{App, Asset, Error, Progress, Release, Result, files, net};
 /// How the app was installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
-    /// Windows, with an Inno Setup installer: `unins000.exe` is next to the
-    /// program. The new installer runs silently and has to start the app.
+    /// Windows, with `tidy-setup` (`uninstall.exe` is next to the program) or
+    /// Inno Setup (`unins000.exe`). The new installer runs silently and has to
+    /// start the app.
     Setup,
     /// Windows, with an MSI package: the program is in the Program Files.
     Msi,
@@ -60,7 +61,7 @@ impl Kind {
         if cfg!(windows) {
             if has("scoop") {
                 Self::Managed("Scoop")
-            } else if folder.join("unins000.exe").exists() {
+            } else if ["uninstall.exe", "unins000.exe"].iter().any(|f| folder.join(f).exists()) {
                 Self::Setup
             } else if below(exe, "ProgramFiles") || below(exe, "ProgramFiles(x86)") {
                 Self::Msi

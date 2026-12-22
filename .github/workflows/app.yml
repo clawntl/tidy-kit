@@ -1,0 +1,200 @@
+name: app
+
+# Tests an app, makes its release files for Windows, Linux and macOS, and
+# publishes them. For apps with a `tidy.toml` (see sample/tidy.toml). In the
+# app's repository, .github/workflows/build.yml:
+#
+#   name: Build
+#   on:
+#     push:
+#     pull_request:
+#     workflow_dispatch:
+#       inputs:
+#         release:
+#           description: Which part of the version to raise for the release
+#           type: choice
+#           options: [patch, minor, major, none]
+#   jobs:
+#     app:
+#       uses: clawntl/tidy-kit/.github/workflows/app.yml@main
+#       permissions:
+#         contents: write
+#       with:
+#         release: ${{ inputs.release }}
+#
+# A push only tests and builds. "Run workflow" releases: it raises the version,
+# commits that to the default branch, and publishes what was built from it, with
+# the part of CHANGELOG.md about it as the notes.
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: patch, minor, major or none (as it is) publishes a release; empty only builds
+        type: string
+        default: ''
+      directory:
+        description: The folder with tidy.toml
+        type: string
+        default: .
+      apt:
+        description: Debian packages that building the app needs
+        type: string
+        default: ''
+      macos:
+        description: Also build for macOS, whose machines are slow to get
+        type: boolean
+        default: true
+      kit:
+        description: Which commit or branch of tidy-kit makes the files
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release != '' && github.event.repository.default_branch || github.sha }}
+      - if: inputs.release != ''
+        uses: actions/checkout@v4
+        with:
+          repository: clawntl/tidy-kit
+          ref: ${{ inputs.kit }}
+          path: .tidy-kit
+      - name: Raise the version
+        id: version
+        env:
+          RELEASE: ${{ inputs.release }}
+          APP: ${{ inputs.directory }}
+        run: |
+          if [ -n "$RELEASE" ]; then
+            cargo build --release --locked --manifest-path .tidy-kit/Cargo.toml -p tidy-pack
+            version=$(.tidy-kit/target/release/tidy-pack bump "$RELEASE" "$(date -u +%F)" --app "$APP")
+            if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+              echo "::error::v$version is already released."
+              exit 1
+            fi
+            if ! git diff --quiet; then
+              git config user.name 'github-actions[bot]'
+              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+              git commit -am "Release v$version"
+              git push origin "HEAD:${{ github.event.repository.default_branch }}"
+            fi
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.macos && '["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin"]' || '["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]') }}
+    # An old Linux: the program runs on that and newer ones.
+    runs-on: ${{ contains(matrix.target, 'windows') && 'windows-latest' || contains(matrix.target, 'apple') && 'macos-latest' || 'ubuntu-22.04' }}
+    env:
+      APP: ${{ inputs.directory }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+      - uses: actions/checkout@v4
+        with:
+          repository: clawntl/tidy-kit
+          ref: ${{ inputs.kit }}
+          path: .tidy-kit
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$TARGET"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+          workspaces: |
+            ${{ inputs.directory }}
+            .tidy-kit
+      - name: Install what the app needs
+        if: runner.os == 'Linux' && inputs.apt != ''
+        env:
+          PACKAGES: ${{ inputs.apt }}
+        run: |
+          sudo apt-get update
+          # Several names, one argument each.
+          sudo apt-get install -y $PACKAGES
+      - name: Test and build
+        run: |
+          # Where tidy.toml says that the app's Cargo.toml is.
+          manifest=$(sed -n 's/^manifest *= *"\(.*\)".*/\1/p' "$APP/tidy.toml")
+          manifest="$APP/${manifest:-Cargo.toml}"
+          # Release as well, so that both share what they compile. macOS runs
+          # programs for Intel in translation.
+          cargo test --release --locked --target "$TARGET" --target-dir target-app --manifest-path "$manifest"
+          cargo build --release --locked --target "$TARGET" --target-dir target-app --manifest-path "$manifest"
+      - name: Make the release files
+        run: |
+          kit() { cargo build --release --locked --manifest-path .tidy-kit/Cargo.toml "$@"; }
+          kit -p tidy-pack
+          tools=.tidy-kit/target/release
+          setup=
+          if [ "$RUNNER_OS" = Windows ]; then
+            # The installer brings its own C library.
+            RUSTFLAGS='-C target-feature=+crt-static' kit -p tidy-setup --target "$TARGET"
+            setup=".tidy-kit/target/$TARGET/release/tidy-setup.exe"
+          fi
+          "$tools/tidy-pack" pack "$TARGET" "target-app/$TARGET/release" dist $setup --app "$APP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: inputs.release != ''
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+      - uses: actions/checkout@v4
+        with:
+          repository: clawntl/tidy-kit
+          ref: ${{ inputs.kit }}
+          path: .tidy-kit
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: release-*
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP: ${{ inputs.directory }}
+        run: |
+          cargo build --release --locked --manifest-path .tidy-kit/Cargo.toml -p tidy-pack
+          pack() { .tidy-kit/target/release/tidy-pack "$@" --app "$APP"; }
+          tag="v$(pack version)"
+          pack finish dist > notes.md
+          # A draft until all files are there: apps look for new releases.
+          gh release create "$tag" dist/* --draft --target "$(git rev-parse HEAD)" \
+            --title "$tag" --notes-file notes.md
+          gh release edit "$tag" --draft=false

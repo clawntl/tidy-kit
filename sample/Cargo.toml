@@ -1,0 +1,10 @@
+# The smallest app, for testing the release files (`tidy.toml`, `app.yml`).
+[package]
+name = "tidy-sample"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Not part of the kit's workspace, as no app is.
+[workspace]

@@ -1,6 +1,6 @@
 # CLAUDE.md: working on tidy-kit
 
-The kit behind the author's desktop apps: how they look, and how they update themselves. Apps take it from git, so **what is pushed to `main` is what they get** with their next `cargo update`.
+The kit behind the author's desktop apps: how they look, start, keep their settings, update themselves, and are released. Apps take it from git, so **what is pushed to `main` is what they get** with their next `cargo update`.
 
 | Crate | What it is | Depends on |
 |---|---|---|
@@ -8,8 +8,14 @@ The kit behind the author's desktop apps: how they look, and how they update the
 | `tidy-ui` | controls and the parts of a settings page | egui, `tidy-theme` |
 | `tidy-update` | updates an app from its GitHub releases (Windows, Linux, macOS) | no UI, works in any app |
 | `tidy-update-ui` | the page for that | `tidy-ui`, `tidy-update` |
+| `tidy-app` | starts an app: window, icon, one at a time, `--screenshot` | eframe |
+| `tidy-store` | folders for settings and data, and the settings file | no UI, Rust 1.85, works in any app |
+| `tidy-pack` | makes release files from `tidy.toml`; `tidy-pack` program for `app.yml` | no UI |
+| `tidy-setup` | the Windows installer; `tidy-pack` puts an app into it | all of the above but the updater |
 
-Apps that use it: RustMouse (`bins/ui`). CAN Bench, OpenPeriph and Open Logic are to follow; they need egui 0.38 for the UI crates, but not for `tidy-update`.
+`sample` is the smallest app with a `tidy.toml`, for testing releases. It is not in the workspace, as no app is. A crate for USB and HID devices (listing, plugging in, permissions on Linux) is planned as `tidy-usb`.
+
+Apps that use it: RustMouse (`bins/ui`; `bins/rmservice` for `tidy-store`). CAN Bench, OpenPeriph and Open Logic are to follow; they need egui 0.38 for the UI crates, but not for `tidy-update`.
 
 ## The look: "floating plates"
 
@@ -30,7 +36,7 @@ Keep to these rules; the owner chose them:
 - Colours, fonts and sizes are only in `tidy-theme`. A control takes them from `Theme::of(ctx)`, and works in both themes. Text keeps a contrast of 4.5:1 (tests in `tidy-theme` check it).
 - Apps restyle by updating the kit alone. So do not break the functions they call: add a new function or a field with a default (`..Row::default()`) instead of changing one. If it has to break, change RustMouse in the same go.
 - Every control has a name for screen readers (`widget_info`), works with the keyboard, and shows the focus ring. Tests find controls by that name.
-- `unsafe` is forbidden, and everything public has a doc comment.
+- `unsafe` is forbidden, except in the one Windows module of `tidy-app` and `tidy-setup` (`windows.rs`) and `tidy-pack` (`resources.rs`). They offer safe functions, and every block says why it is sound. Everything public has a doc comment.
 - No icon fonts: icons are `Glyph`s drawn in `icon.rs`, 16 × 16, in the colour of the text.
 - egui is one version for the whole workspace (0.38 now). Raising it means that every app has to follow.
 
@@ -42,6 +48,16 @@ Keep to these rules; the owner chose them:
 - Tests use a server of their own on 127.0.0.1: never a real release, and never an installer.
 - Linux and macOS code runs only in CI, unless you are on such a computer. Look at the CI result before you tell anyone it works. Package installation (`pkexec`) and real installers are not covered by tests at all.
 
+## The installer and the releases
+
+- The updater of every published app calls the installer with Inno Setup's options, and those versions stay in use. Never change what an option or an exit code means (`main.rs` of `tidy-setup`).
+- `id` in `tidy.toml`, the name `uninstall.exe` and the format of `setup.json` are how the installer and the updater find an app. Keep them.
+- The installer replaces all files or none, and deletes only what its list says and only inside the app's folder. It never touches the user's settings.
+- Do not install anything on the owner's computer to test it. Tests of `install.rs` use a temporary folder and leave the registry alone; `sample/test-setup.ps1` does the real thing in CI only. Tests of the window never press Install or Remove. To see the window, make the sample's installer and run it with `--screenshot`.
+- What is not tested: installing for all users from a normal account (the question for the administrator's permission), and the publishing job of `app.yml`, until an app uses it.
+- `app.yml` runs in other repositories with the right to write to them. Give it inputs through `env`, never inside a script.
+- File names of releases have to be ones that `tidy-update` recognises.
+
 ## Before a commit
 
 ```
@@ -50,6 +66,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-After a change that can be seen, look at it in both themes: `cargo run --example gallery`, `cargo run --example updates`, or RustMouse's `--picture` option, which draws a page into a file. Then update the README if a control is new.
+After a change that can be seen, look at it in both themes: `cargo run --example gallery`, `cargo run --example updates`, or an app's `--screenshot` option, which draws its window into a file. Then update the README if a control is new.
 
 To try a change in an app before pushing, use the `[patch]` in the README, and take it out again before you commit the app.

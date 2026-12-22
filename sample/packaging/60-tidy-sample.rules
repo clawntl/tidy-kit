@@ -1,0 +1,2 @@
+# Lets the user who is logged in open the device. The number has to be below 73.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001", MODE="0660", TAG+="uaccess"

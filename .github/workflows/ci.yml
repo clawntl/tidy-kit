@@ -15,6 +15,86 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  # The release files of the sample app, made as an app's are.
+  sample:
+    uses: ./.github/workflows/app.yml
+    permissions:
+      contents: write
+    with:
+      directory: sample
+      kit: ${{ github.sha }}
+
+  # Installs it, as the app's updater does, and removes it again.
+  sample-windows:
+    needs: sample
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-x86_64-pc-windows-msvc
+          path: dist
+      - run: ./sample/test-setup.ps1 (Get-Item dist/*-setup.exe).FullName
+
+  sample-debian:
+    needs: sample
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:stable', 'ubuntu:22.04']
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-x86_64-unknown-linux-gnu
+          path: dist
+      - run: |
+          apt-get update
+          apt-get install -y ./dist/*.deb
+          test "$(tidy-sample)" = 1.0.0
+          dpkg -L tidy-sample
+          test -f /usr/lib/udev/rules.d/60-tidy-sample.rules
+          test -f /usr/share/doc/tidy-sample/extra/note.txt
+          apt-get remove -y tidy-sample
+          test ! -e /usr/bin/tidy-sample
+
+  sample-arch:
+    needs: sample
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-x86_64-unknown-linux-gnu
+          path: dist
+      - run: |
+          pacman -Syu --noconfirm
+          pacman -U --noconfirm dist/*.pkg.tar.zst
+          test "$(tidy-sample)" = 1.0.0
+          pacman -Ql tidy-sample
+          pacman -Qk tidy-sample
+          pacman -R --noconfirm tidy-sample
+          test ! -e /usr/bin/tidy-sample
+
+  sample-macos:
+    needs: sample
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-aarch64-apple-darwin
+          path: dist
+      - run: |
+          ditto -x -k dist/*.zip out
+          app="$(echo out/*/"Tidy Sample.app")"
+          codesign --verify --deep --strict "$app"
+          plutil -lint "$app/Contents/Info.plist"
+          test "$("$app/Contents/MacOS/tidy-sample")" = 1.0.0
+
   # The updater does something else on each system.
   updater:
     strategy:
@@ -25,8 +105,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal -c clippy
-      - run: cargo clippy -p tidy-update --all-targets -- -D warnings
-      - run: cargo test -p tidy-update
+      - run: cargo clippy -p tidy-update -p tidy-store -p tidy-app -p tidy-pack --all-targets -- -D warnings
+      - run: cargo test -p tidy-update -p tidy-store -p tidy-app -p tidy-pack
 
   updater-arch:
     runs-on: ubuntu-latest

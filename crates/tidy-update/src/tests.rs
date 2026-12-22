@@ -23,6 +23,17 @@ const OPENPERIPH: &[&str] = &[
     "openperiph.exe",
     "SHA256SUMS",
 ];
+/// As `tidy-pack` names them.
+const TIDY: &[&str] = &[
+    "app-1.2.3-1-x86_64.pkg.tar.zst",
+    "app-1.2.3-linux-x64.tar.gz",
+    "app-1.2.3-macos-arm64.zip",
+    "app-1.2.3-macos-x64.zip",
+    "app-1.2.3-windows-x64-setup.exe",
+    "app-1.2.3-windows-x64.zip",
+    "app_1.2.3_amd64.deb",
+    "SHA256SUMS",
+];
 const TOOL: &[&str] = &[
     "firmware-windows-x86_64.zip",
     "source.zip",
@@ -84,6 +95,14 @@ fn the_file_for_each_installation() {
     assert_eq!(open(Kind::Setup, "windows"), "openperiph-setup-x64.exe");
     assert_eq!(open(Kind::Portable, "windows"), "openperiph.exe");
     assert_eq!(open(Kind::Portable, "linux"), "openperiph-linux-x64");
+
+    let tidy = |kind, system, machine| pick(TIDY, "app", kind, system, machine);
+    assert_eq!(tidy(Kind::Setup, "windows", x64), "app-1.2.3-windows-x64-setup.exe");
+    assert_eq!(tidy(Kind::Portable, "windows", x64), "app-1.2.3-windows-x64.zip");
+    assert_eq!(tidy(Kind::Pacman, "linux", x64), "app-1.2.3-1-x86_64.pkg.tar.zst");
+    assert_eq!(tidy(Kind::Deb, "linux", x64), "app_1.2.3_amd64.deb");
+    assert_eq!(tidy(Kind::Portable, "linux", x64), "app-1.2.3-linux-x64.tar.gz");
+    assert_eq!(tidy(app(), "macos", arm), "app-1.2.3-macos-arm64.zip");
 
     let tool = |kind, system, machine| pick(TOOL, "tool", kind, system, machine);
     assert_eq!(tool(Kind::Msi, "windows", x64), "tool-x86_64.msi");
@@ -314,6 +333,20 @@ fn a_damaged_download_changes_nothing() {
         let program = folder.0.join(format!("tool{}", std::env::consts::EXE_SUFFIX));
         assert_eq!(std::fs::read_to_string(program).unwrap(), "old");
         assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 2);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn an_uninstaller_means_an_installer() {
+    let folder = Folder::new("kind");
+    let exe = folder.0.join("can-bench.exe");
+    assert_eq!(Kind::of(&exe), Kind::Portable);
+    for name in ["uninstall.exe", "unins000.exe"] {
+        let file = folder.0.join(name);
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(Kind::of(&exe), Kind::Setup, "{name}");
+        std::fs::remove_file(file).unwrap();
     }
 }
 

@@ -1,11 +1,15 @@
 # tidy-kit
 
-Theme and controls for [egui](https://github.com/emilk/egui) apps, for egui 0.38, and an updater for any app with GitHub releases.
+What the author's desktop apps share: their look, for [egui](https://github.com/emilk/egui) 0.38, how they start, keep their settings and update themselves, and how their releases and installers are made.
 
 - **`tidy-theme`**: colours (light and dark), sizes and fonts.
 - **`tidy-ui`**: buttons, switches, segments, tabs, sliders, dropdowns, search fields, lists, icons, and the parts of a settings page (sidebar, heading, card, row, stage, beside, columns, dialog, footer, status bar).
 - **`tidy-update`**: finds, checks and installs new versions from GitHub releases, on Windows, Linux and macOS. No user interface, no egui.
 - **`tidy-update-ui`**: the page for it: update button, progress, release notes, stable or preview, and a list of all versions.
+- **`tidy-app`**: starts an app: its window and icon, one window at a time, and `--screenshot page.png` for tests.
+- **`tidy-store`**: the folders for settings, data and logs on each system, and a settings file that is saved safely. No user interface, no egui.
+- **`tidy-setup`**: the Windows installer and uninstaller, in the kit's look.
+- **`tidy-pack`**: makes an app's release files from one `tidy.toml`: installer, ZIP archive, packages for Arch and Debian, macOS app.
 
 ## The look
 
@@ -36,6 +40,59 @@ tidy_ui::card(ui, Some("Speed"), |ui| {
 
 `cargo run --example gallery` shows every control.
 
+## Start an app and keep its settings
+
+```toml
+tidy-app = { git = "https://github.com/clawntl/tidy-kit" }
+tidy-store = { git = "https://github.com/clawntl/tidy-kit" }
+```
+
+```rust
+let mut args: Vec<String> = std::env::args().skip(1).collect();
+let shot = Shot::from_args(&mut args); // --screenshot <file.png> [--click <x>,<y>]... [--after <seconds>]
+Start::new("CAN Bench", "can-bench")
+    .size([1280.0, 800.0], [900.0, 560.0])
+    .running("CanBench.Running") // the installer waits for it
+    .one_window()                // Windows only
+    .shot(shot)
+    .run(|cc| Box::new(MyApp::new(cc)))
+```
+
+```rust
+let path = Folders::new("CanBench").settings().map(|f| f.join("settings.json"));
+let mut store = Store::<Settings>::open(path); // `value` is the default if there is no file
+store.value.dark = true;
+store.save_changes();                          // once per frame: writes only what changed
+```
+
+A settings file that cannot be read is kept as `settings.json.old` when the app writes a new one.
+
+## Release an app
+
+1. Copy [`sample/tidy.toml`](sample/tidy.toml) into the app's repository and fill it in. It names the app, its icons and the files that go with it.
+2. Add the workflow that is shown at the top of [`app.yml`](.github/workflows/app.yml). Every push then tests the app and makes all its files.
+3. Write what is new under `## Unreleased` in `CHANGELOG.md`.
+4. On GitHub: Actions, Build, "Run workflow", and choose which part of the version to raise. That publishes the release with these notes, a table of the files and `SHA256SUMS`.
+
+| File | For |
+|---|---|
+| `app-1.2.3-windows-x64-setup.exe` | Windows, the installer |
+| `app-1.2.3-windows-x64.zip` | Windows, portable |
+| `app-1.2.3-1-x86_64.pkg.tar.zst` | Arch Linux, CachyOS |
+| `app_1.2.3_amd64.deb` | Debian, Ubuntu |
+| `app-1.2.3-linux-x64.tar.gz` | other Linux |
+| `app-1.2.3-macos-arm64.zip`, `-macos-x64.zip` | macOS |
+
+By hand, for the system you are on: `cargo run --release -p tidy-pack -- pack <target> <folder with the program> dist [tidy-setup.exe] --app <the app's folder>`.
+
+### The Windows installer
+
+It installs for the user without administrator rights, or for all users if they choose that. It adds the Start menu entry, a desktop shortcut if wanted, and the entry in Windows' list of apps. An update keeps all of that as it was, replaces all files or none, and deletes files that the new version does not have. The uninstaller removes only what was installed.
+
+An app that had an Inno Setup installer can change over: put its `AppId` into `tidy.toml` as `inno`. The new installer updates that installation in its folder, and understands the options that the app's older versions call it with (`/VERYSILENT`, `/CURRENTUSER`, `/ALLUSERS`, `/DIR=`, `/LOG=`). `/NOSTART` keeps it from starting the app after a silent installation.
+
+Not signed: Windows warns before it runs a downloaded installer, until the author has a certificate.
+
 ## Update your apps
 
 ```toml
@@ -55,7 +112,8 @@ How an update is installed depends on how the app was installed, which is found 
 
 | Installed with | File in the release | What happens |
 |---|---|---|
-| Inno Setup (`unins000.exe` next to the program) | `*setup*.exe` | runs silently; the setup has to start the app again (`[Run]` without `skipifsilent`) |
+| `tidy-setup` (`uninstall.exe` next to the program) | `*setup*.exe` | runs silently, and starts the app again |
+| Inno Setup (`unins000.exe` next to the program) | `*setup*.exe` | the same; the setup needs a `[Run]` entry without `skipifsilent` |
 | MSI (in the Program Files) | `*.msi` | `msiexec /i … /passive`; does not start the app again by itself |
 | Arch, CachyOS | `*.pkg.tar.zst` | `pkexec pacman -U` |
 | Debian, Ubuntu | `*.deb` | `pkexec apt-get install` |

@@ -1,0 +1,27 @@
+# What `tidy-pack` needs to know of an app. Copy it into the folder of the
+# app's repository; every key is explained in crates/tidy-pack/src/config.rs.
+name = "Tidy Sample"
+program = "tidy-sample"
+description = "The smallest app that tidy-kit can install"
+publisher = "clawntl"
+homepage = "https://github.com/clawntl/tidy-kit"
+license = "MIT"
+license_file = "LICENSE"
+files = ["CHANGELOG.md", "extra"]
+
+[windows]
+id = "TidySample"
+icon = "packaging/sample.ico"
+running = ["TidySample.Running"]
+# Only if the app had an Inno Setup installer before: its AppId.
+inno = "{3B5A0C52-4C0B-4B6E-9A55-6E0B7C1D2F10}"
+
+[linux]
+icon = "packaging/sample.svg"
+categories = ["Utility"]
+keywords = ["sample"]
+rules = "packaging/60-tidy-sample.rules"
+
+[macos]
+bundle = "io.github.clawntl.tidy-sample"
+icon = "packaging/sample.icns"
