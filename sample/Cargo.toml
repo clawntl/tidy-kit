@@ -3,7 +3,7 @@
 name = "tidy-sample"
 version = "1.0.0"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-only"
 publish = false
 
 # Not part of the kit's workspace, as no app is.

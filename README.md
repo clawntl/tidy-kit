@@ -155,4 +155,4 @@ tidy_ui::theme::install_with(ctx, Theme::LIGHT, dark);
 
 The first version followed the interface of [SolidCraft](https://github.com/tangency-labs/solidcraft) (MIT OR Apache-2.0), and some sizes still come from it. The look and the code are this kit's own.
 
-MIT (`LICENSE-MIT`). The font IBM Plex Sans in `crates/tidy-theme/fonts` is under the SIL Open Font License 1.1 (`OFL.txt` next to it).
+GPL-3.0 (`LICENSE`): an app that uses these crates has to be under the GPL-3.0 or a licence that goes with it, such as the AGPL-3.0. The font IBM Plex Sans in `crates/tidy-theme/fonts` is under the SIL Open Font License 1.1 (`OFL.txt` next to it).

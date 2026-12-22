@@ -5,7 +5,7 @@ program = "tidy-sample"
 description = "The smallest app that tidy-kit can install"
 publisher = "clawntl"
 homepage = "https://github.com/clawntl/tidy-kit"
-license = "MIT"
+license = "GPL-3.0-only"
 license_file = "LICENSE"
 files = ["CHANGELOG.md", "extra"]
 
