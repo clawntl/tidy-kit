@@ -120,7 +120,7 @@ pub fn picture_field(
 ) {
     let t = Theme::of(ui.ctx());
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing = vec2(10.0, 2.0);
+        ui.spacing_mut().item_spacing = vec2(14.0, 8.0);
         let (square, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
         picture(ui, square);
         ui.vertical(|ui| {
