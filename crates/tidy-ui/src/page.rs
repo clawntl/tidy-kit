@@ -185,12 +185,13 @@ pub fn stage(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card:
 /// right. The card is as high as what is in it, and scrolls if there is more
 /// than fits. `picture` gets the part at the left.
 pub fn beside(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card: impl FnOnce(&mut Ui)) {
-    const GAP: f32 = 16.0;
-    const PADDING: Margin = Margin::symmetric(16, 12);
+    const GAP: f32 = 28.0;
+    const PADDING: Margin = Margin::symmetric(20, 18);
     let t = Theme::of(ui.ctx());
     let area = ui.available_rect_before_wrap();
     let split = area.right() - width.min(area.width());
-    let left = area.with_max_x((split - GAP).max(area.left()));
+    // As far from the list of pages as from the card.
+    let left = area.with_min_x(area.left() + GAP - 22.0).with_max_x(split - GAP);
     let back = &mut ui.new_child(egui::UiBuilder::new().id_salt("picture").max_rect(left));
     back.shrink_clip_rect(left);
     picture(back, left);
