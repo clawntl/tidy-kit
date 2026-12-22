@@ -224,7 +224,17 @@ fn unpack_mac_app(file: &Path, work: &Path) -> Result<PathBuf> {
         let disk = work.join("disk");
         fs::create_dir(&disk).map_err(|e| Error(e.to_string()))?;
         let options = ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"].map(word);
-        run("hdiutil", &[&options[..], &[disk.as_os_str(), file.as_os_str()]].concat())?;
+        let attach = [&options[..], &[disk.as_os_str(), file.as_os_str()]].concat();
+        // Right after a file was written, macOS may still be busy with it:
+        // "Resource temporarily unavailable".
+        let mut tries = 0;
+        while let Err(e) = run("hdiutil", &attach) {
+            tries += 1;
+            if tries == 5 {
+                return Err(e);
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
         let new = work.join("new.app");
         let copied = find_app(&disk, 1)
             .ok_or_else(missing)
