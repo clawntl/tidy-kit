@@ -49,8 +49,9 @@ foreach ($all in $false, $true) {
     Assert 'the Start menu has it' ($shell.CreateShortcut("$menu\Tidy Sample.lnk").TargetPath -eq $program)
     $entry = Get-ItemProperty "$root\$list\TidySample"
     Assert 'Windows lists it' ($entry.DisplayName -eq 'Tidy Sample' -and $entry.DisplayVersion -eq '1.0.0')
+    # The packed sample has 70 kB.
     Assert 'the uninstaller has no app in it' `
-        ((Get-Item "$folder\uninstall.exe").Length -lt (Get-Item $Setup).Length - 100kb)
+        ((Get-Item "$folder\uninstall.exe").Length -lt (Get-Item $Setup).Length - 40kb)
 
     # As if Inno Setup had installed it: that is taken over.
     $inno = "$root\$list\{3B5A0C52-4C0B-4B6E-9A55-6E0B7C1D2F10}_is1"
