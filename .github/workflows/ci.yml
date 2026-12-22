@@ -96,8 +96,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal -c clippy
       - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev
-      - run: cargo clippy -p tidy-update -p tidy-store -p tidy-app -p tidy-pack --all-targets -- -D warnings
-      - run: cargo test -p tidy-update -p tidy-store -p tidy-app -p tidy-pack
+      - run: cargo clippy -p tidy-tray -p tidy-update -p tidy-store -p tidy-app -p tidy-pack --all-targets -- -D warnings
+      - run: cargo test -p tidy-tray -p tidy-update -p tidy-store -p tidy-app -p tidy-pack
 
   updater-arch:
     runs-on: ubuntu-latest

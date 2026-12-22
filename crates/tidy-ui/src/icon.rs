@@ -49,6 +49,8 @@ pub enum Glyph {
     Download,
     /// The other way round.
     Swap,
+    /// Ends the app.
+    Power,
 }
 
 impl From<Glyph> for Icon {
@@ -174,6 +176,15 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: Icon, ink: Color32) {
             lines(&[(10.6, 2.2), (13.8, 5.2), (10.6, 8.2)]);
             lines(&[(14.0, 10.8), (2.4, 10.8)]);
             lines(&[(5.4, 7.8), (2.2, 10.8), (5.4, 13.8)]);
+        }
+        Glyph::Power => {
+            lines(&[(8.0, 1.8), (8.0, 7.4)]);
+            // A circle, open at the top.
+            let around = (0..=20).map(|i| {
+                let turn = (40.0 + 14.0 * i as f32).to_radians();
+                (8.0 + 5.6 * turn.sin(), 8.8 - 5.6 * turn.cos())
+            });
+            lines(&around.collect::<Vec<_>>());
         }
     }
 }

@@ -9,13 +9,14 @@ The kit behind the author's desktop apps: how they look, start, keep their setti
 | `tidy-update` | updates an app from its GitHub releases (Windows, Linux, macOS) | no UI, works in any app |
 | `tidy-update-ui` | the page for that | `tidy-ui`, `tidy-update` |
 | `tidy-app` | starts an app: window, icon, one at a time, `--screenshot` | eframe |
+| `tidy-tray` | an icon next to the clock (Windows only) and its panel, with a painter of its own for egui (`paint.rs`) | egui, `tidy-theme` |
 | `tidy-store` | folders for settings and data, and the settings file | no UI, Rust 1.85, works in any app |
 | `tidy-pack` | makes release files from `tidy.toml`; `tidy-pack` program for `app.yml` | no UI |
 | `tidy-setup` | the Windows installer; `tidy-pack` puts an app into it | all of the above but the updater |
 
 `sample` is the smallest app with a `tidy.toml`, for testing releases. It is not in the workspace, as no app is. A crate for USB and HID devices (listing, plugging in, permissions on Linux) is planned as `tidy-usb`.
 
-Apps that use it: RustMouse (`bins/ui`; `bins/rmservice` for `tidy-store`). CAN Bench, OpenPeriph and Open Logic are to follow; they need egui 0.38 for the UI crates, but not for `tidy-update`.
+Apps that use it: RustMouse (`bins/ui`; `bins/rmservice` for `tidy-store` and the tray panel). CAN Bench, OpenPeriph and Open Logic are to follow; they need egui 0.38 for the UI crates, but not for `tidy-update`.
 
 ## The look: "floating plates"
 
@@ -37,8 +38,9 @@ Keep to these rules; the owner chose them:
 - Colours, fonts and sizes are only in `tidy-theme`. A control takes them from `Theme::of(ctx)`, and works in both themes. Text keeps a contrast of 4.5:1 (tests in `tidy-theme` check it).
 - Apps restyle by updating the kit alone. So do not break the functions they call: add a new function or a field with a default (`..Row::default()`) instead of changing one. If it has to break, change RustMouse in the same go.
 - Every control has a name for screen readers (`widget_info`), works with the keyboard, and shows the focus ring. Tests find controls by that name.
-- `unsafe` is forbidden, except in the one Windows module of `tidy-app` and `tidy-setup` (`windows.rs`) and `tidy-pack` (`resources.rs`). They offer safe functions, and every block says why it is sound. Everything public has a doc comment.
+- `unsafe` is forbidden, except in the one Windows module of `tidy-app`, `tidy-tray` and `tidy-setup` (`windows.rs`) and `tidy-pack` (`resources.rs`). They offer safe functions, and every block says why it is sound. Everything public has a doc comment.
 - No icon fonts: icons are `Glyph`s drawn in `icon.rs`, 16 × 16, in the colour of the text.
+- `wndproc` of `tidy-tray` only notes down what happened, because Windows also calls it in the middle of other calls; the loop does the work. Screen readers cannot read its panel yet.
 - egui is one version for the whole workspace (0.38 now). Raising it means that every app has to follow.
 
 ## The updater
@@ -69,6 +71,6 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-After a change that can be seen, look at it in both themes: `cargo run --example gallery`, `cargo run --example updates`, or an app's `--screenshot` option, which draws its window into a file. Then update the README if a control is new.
+After a change that can be seen, look at it in both themes: `cargo run --example gallery`, `cargo run --example updates`, `cargo run -p tidy-tray --example tray`, or an app's `--screenshot` option, which draws its window into a file. Then update the README if a control is new.
 
 To try a change in an app before pushing, use the `[patch]` in the README, and take it out again before you commit the app.

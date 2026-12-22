@@ -7,6 +7,7 @@ What the author's desktop apps share: their look, for [egui](https://github.com/
 - **`tidy-update`**: finds, checks and installs new versions from GitHub releases, on Windows, Linux and macOS. No user interface, no egui.
 - **`tidy-update-ui`**: the page for it: update button, progress, release notes, stable or preview, and a list of all versions.
 - **`tidy-app`**: starts an app: its window and icon, one window at a time, and `--screenshot page.png` for tests.
+- **`tidy-tray`**: an icon next to the clock for programs without a window (Windows). A click opens a panel with the kit's controls instead of a menu; it needs no graphics card.
 - **`tidy-store`**: the folders for settings, data and logs on each system, and a settings file that is saved safely. No user interface, no egui.
 - **`tidy-setup`**: the Windows installer and uninstaller, in the kit's look.
 - **`tidy-pack`**: makes an app's release files from one `tidy.toml`: installer, ZIP archive, packages for Arch and Debian, macOS app.
