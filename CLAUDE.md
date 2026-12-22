@@ -19,6 +19,7 @@ Keep to these rules; the owner chose them:
 - **Raised** (`Theme::control`) is there to press. A button or a field never has the colour of what is behind it.
 - **Blue** is for what is chosen (`accent`) and for the one main action (`primary`). Nothing else.
 - **What floats** (open lists, dialogs, the card of a `stage`) lets the page show through (`see_through`). The window itself is solid.
+- A picture with settings goes at the left and its options in one column at the right (`beside`), so that nothing covers the picture.
 - Handles of sliders and switches are round. The dark theme is dark grey, not black.
 - Texts are short, plain and professional: "Other applications", "System"; not "Everything else", "Like Windows".
 

@@ -44,6 +44,13 @@ impl eframe::App for Gallery {
                         ui.painter().circle_filled(at, 18.0, if i % 3 == 0 { t.accent } else { t.control });
                     }
                 };
+                if self.on {
+                    tidy_ui::beside(ui, 320.0, dots, |ui| {
+                        tidy_ui::title(ui, "Card beside");
+                        tidy_ui::switch(ui, "Beside", &mut self.on);
+                    });
+                    return;
+                }
                 tidy_ui::stage(ui, 600.0, dots, |ui| {
                     tidy_ui::title(ui, "Floating card");
                     tidy_ui::field(ui, "Name", |ui| {

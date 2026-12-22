@@ -181,6 +181,32 @@ pub fn stage(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card:
     ui.advance_cursor_after_rect(area);
 }
 
+/// A picture that fills the rest of the page, with a card of this width at its
+/// right. The card is as high as what is in it, and scrolls if there is more
+/// than fits. `picture` gets the part at the left.
+pub fn beside(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card: impl FnOnce(&mut Ui)) {
+    const GAP: f32 = 16.0;
+    const PADDING: Margin = Margin::symmetric(16, 12);
+    let t = Theme::of(ui.ctx());
+    let area = ui.available_rect_before_wrap();
+    let split = area.right() - width.min(area.width());
+    let left = area.with_max_x((split - GAP).max(area.left()));
+    let back = &mut ui.new_child(egui::UiBuilder::new().id_salt("picture").max_rect(left));
+    back.shrink_clip_rect(left);
+    picture(back, left);
+
+    let front = &mut ui.new_child(egui::UiBuilder::new().id_salt("card").max_rect(area.with_min_x(split)));
+    t.glass_frame().inner_margin(PADDING).show(front, |ui| {
+        ui.set_width(ui.available_width());
+        let height = area.height() - PADDING.sum().y - 2.0;
+        egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card(ui);
+        });
+    });
+    ui.advance_cursor_after_rect(area);
+}
+
 /// Something to finish first, in the middle of the window. The rest of the
 /// window is dimmed and waits; Esc and a click outside close it.
 pub fn dialog<R>(

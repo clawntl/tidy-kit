@@ -32,7 +32,7 @@ pub use controls::{
 pub use icon::{Glyph, Icon};
 pub use list::{Row, group, list, list_row};
 pub use page::{
-    badge, card, columns, dialog, error, field, footer, groove, heading, heading_with, note, page,
+    badge, beside, card, columns, dialog, error, field, footer, groove, heading, heading_with, note, page,
     picture_field, progress, row, rule, sidebar, stage, title, warning,
 };
 pub use tidy_theme::{self as theme, Theme, size};
