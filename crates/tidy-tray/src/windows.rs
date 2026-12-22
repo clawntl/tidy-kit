@@ -503,7 +503,8 @@ unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lp
     let note = |news| {
         NEWS.with_borrow_mut(|n| n.push(news));
     };
-    // For what Windows calls this with directly, so that the loop looks.
+    // For what Windows calls this with directly, as for clicks on the icon:
+    // `GetMessageW` does not return for that, so the loop would not look.
     let wake = || post(window, LOOK);
     let input = |event| note(News::Input(event));
     let at = || {
@@ -523,6 +524,7 @@ unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lp
             const WITH_KEY: u32 = NIN_SELECT | NINF_KEY;
             if matches!(lparam as u32 & 0xFFFF, WM_CONTEXTMENU | NIN_SELECT | WITH_KEY) {
                 note(News::Open);
+                wake();
             }
         }
         TIP => note(News::Tip),
@@ -597,7 +599,46 @@ unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lp
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SendNotifyMessageW;
+
     use super::*;
+
+    /// Windows sends clicks on the icon instead of posting them. Here to a
+    /// thread that has the loop's way of waiting, but neither icon nor window
+    /// on the screen.
+    #[test]
+    fn a_sent_click_wakes_the_loop() {
+        let (tell, hear) = channel();
+        let (done, noted) = channel();
+        std::thread::spawn(move || {
+            let class = wide("TidyTrayTest");
+            let mut message = MSG::default();
+            // SAFETY: as in `run`; the message is this thread's.
+            unsafe {
+                let instance = GetModuleHandleW(null());
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(wndproc),
+                    hInstance: instance,
+                    lpszClassName: class.as_ptr(),
+                    ..Default::default()
+                };
+                RegisterClassW(&wc);
+                let none = null_mut();
+                let window =
+                    CreateWindowExW(0, class.as_ptr(), null(), 0, 0, 0, 0, 0, none, none, instance, null());
+                tell.send(window as usize).unwrap();
+                // Windows may have other messages for a new window.
+                while NEWS.with_borrow(Vec::is_empty) {
+                    GetMessageW(&mut message, null_mut(), 0, 0);
+                }
+            }
+            done.send(matches!(NEWS.take()[..], [News::Open])).unwrap();
+        });
+        let window = hear.recv().unwrap() as HWND;
+        // SAFETY: the window of the thread above; the message has no pointers.
+        unsafe { SendNotifyMessageW(window, ICON, 0, NIN_SELECT as LPARAM) };
+        assert_eq!(noted.recv_timeout(Duration::from_secs(5)), Ok(true));
+    }
 
     #[test]
     fn the_panel_is_at_the_icon() {
