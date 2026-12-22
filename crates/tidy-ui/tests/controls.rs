@@ -59,6 +59,73 @@ fn a_slider_moves_and_returns() {
 }
 
 #[test]
+fn a_level_goes_off_at_its_left_end() {
+    let mut w = window((0.5f32, true, false), |ui, s| {
+        tidy_ui::picture_row(
+            ui,
+            |_, _| (),
+            "Tilt",
+            |ui| {
+                tidy_ui::icon_toggle(ui, Glyph::Swap, "Reverse", &mut s.2);
+                tidy_ui::level(ui, "Tilt", &mut s.0, Some(&mut s.1), 0.1..=5.0);
+            },
+        );
+    });
+    w.run();
+    let track = w.get_by_role_and_label(Role::Slider, "Tilt").rect();
+    for at in [track.left_center(), track.right_center()] {
+        w.drag_at(at);
+        w.run();
+        w.drop_at(at);
+        w.run();
+        // Off keeps the value.
+        let right = at == track.right_center();
+        assert_eq!(*w.state(), (if right { 5.0 } else { 0.5 }, right, false));
+    }
+    w.get_by_label("Reverse").click();
+    w.run();
+    assert!(w.state().2);
+}
+
+#[test]
+fn a_card_is_in_the_middle_beside_its_picture() {
+    let mut w = window(1usize, |ui, lines| {
+        tidy_ui::beside(
+            ui,
+            200.0,
+            |_, _| (),
+            |ui| {
+                for i in 0..*lines {
+                    tidy_ui::note(ui, &format!("Line {i}"));
+                }
+            },
+        );
+    });
+    for lines in [1usize, 5] {
+        *w.state_mut() = lines;
+        w.run();
+        let first = w.get_by_label("Line 0").rect();
+        let last = w.get_by_label(&format!("Line {}", lines - 1)).rect();
+        let middle = (first.top() + last.bottom()) / 2.0;
+        assert!((middle - 200.0).abs() < 2.0, "{lines}: {middle}");
+    }
+}
+
+#[test]
+fn a_grey_choice_cannot_be_chosen() {
+    let mut w = window(1, |ui, v| {
+        let options = [UNITS[0], Choice { enabled: false, note: "Not here", ..UNITS[1] }];
+        tidy_ui::dropdown(ui, "Unit", v, &options, 200.0);
+    });
+    w.run();
+    w.get_by_role_and_label(Role::ComboBox, "Unit").click();
+    w.run();
+    w.get_by_label("Inches").click();
+    w.run();
+    assert_eq!(*w.state(), 1);
+}
+
+#[test]
 fn a_disabled_button_does_nothing() {
     let mut w = window(0, |ui, n| {
         for (on, name) in [(true, "Go"), (false, "Stop")] {
@@ -96,8 +163,8 @@ fn a_list_and_a_search() {
 }
 
 const UNITS: [Choice<i32>; 2] = [
-    Choice { value: 1, name: "Millimetres", icon: None },
-    Choice { value: 2, name: "Inches", icon: Some(Icon::Glyph(Glyph::Cube)) },
+    Choice::new(1, "Millimetres"),
+    Choice { icon: Some(Icon::Glyph(Glyph::Cube)), ..Choice::new(2, "Inches") },
 ];
 
 #[test]

@@ -19,7 +19,9 @@ Keep to these rules; the owner chose them:
 - **Raised** (`Theme::control`) is there to press. A button or a field never has the colour of what is behind it.
 - **Blue** is for what is chosen (`accent`) and for the one main action (`primary`). Nothing else.
 - **What floats** (open lists, dialogs, the card of a `stage`) lets the page show through (`see_through`). The window itself is solid.
-- A picture with settings goes at the left and its options in one column at the right (`beside`), so that nothing covers the picture.
+- A picture with settings goes at the left and its options in one column at the right (`beside`), so that nothing covers the picture. The middle of the card is next to the middle of the picture.
+- Many settings of the same kind are one calm line each (`picture_row` with `level`): no box around each value, and rare choices as an `icon_toggle`.
+- What is connected or running goes into the `status_bar` along the bottom of the window. Green (`good`) is only for its dots.
 - Handles of sliders and switches are round. The dark theme is dark grey, not black.
 - Texts are short, plain and professional: "Other applications", "System"; not "Everything else", "Like Windows".
 

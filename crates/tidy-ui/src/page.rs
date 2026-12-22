@@ -1,7 +1,8 @@
 //! The parts of a settings page.
 
 use egui::{
-    Align, Frame, InnerResponse, Layout, Margin, Rect, RichText, Role, Sense, Stroke, Ui, WidgetInfo, vec2,
+    Align, Frame, InnerResponse, Layout, Margin, Rect, Response, RichText, Role, Sense, Stroke, Ui,
+    WidgetInfo, vec2,
 };
 use tidy_theme::{Theme, regular, semibold, size};
 
@@ -108,33 +109,32 @@ pub fn row<R>(ui: &mut Ui, name: &str, hint: &str, add: impl FnOnce(&mut Ui) -> 
     .inner
 }
 
-/// A setting that is easier to grasp from a picture, which the app paints into
-/// the square it gets: the name and a small control at the right end, and the
-/// main control below.
-pub fn picture_field(
+/// A line for a setting that is easier to grasp from a picture, which the app
+/// paints into the square it gets. `add` starts at the right end.
+pub fn picture_row<R>(
     ui: &mut Ui,
     picture: impl FnOnce(&Ui, Rect),
     name: &str,
-    small: impl FnOnce(&mut Ui),
-    main: impl FnOnce(&mut Ui),
-) {
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    const SIDE: f32 = 40.0;
     let t = Theme::of(ui.ctx());
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing = vec2(14.0, 8.0);
-        let (square, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let (square, _) = ui.allocate_exact_size(vec2(SIDE, SIDE), Sense::hover());
         picture(ui, square);
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                let font = regular(size::BODY);
-                let width = crate::width_of(ui, name, font.clone()) + 1.0;
-                let (rect, response) = ui.allocate_exact_size(vec2(width, size::CONTROL), Sense::hover());
-                paint_line(ui, rect, name, font, faded(ui, t.text));
-                response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), name));
-                ui.with_layout(Layout::right_to_left(Align::Center), small);
-            });
-            ui.horizontal(main);
-        });
-    });
+        let (rect, response) = ui.allocate_exact_size(vec2(94.0, SIDE), Sense::hover());
+        paint_line(ui, rect, name, regular(size::BODY), faded(ui, t.text));
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), name));
+        ui.with_layout(Layout::right_to_left(Align::Center), add).inner
+    })
+    .inner
+}
+
+/// The name of a few rows, small.
+pub fn caption(ui: &mut Ui, text: &str) {
+    let t = Theme::of(ui.ctx());
+    ui.label(RichText::new(text).font(semibold(size::SMALL)).color(faded(ui, t.dim)));
 }
 
 /// A name with its control right after it, filling the rest of the line. For
@@ -182,8 +182,9 @@ pub fn stage(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card:
 }
 
 /// A picture that fills the rest of the page, with a card of this width at its
-/// right. The card is as high as what is in it, and scrolls if there is more
-/// than fits. `picture` gets the part at the left.
+/// right. The card is as high as what is in it, with its middle next to that of
+/// the picture, and scrolls if there is more than fits. `picture` gets the part
+/// at the left.
 pub fn beside(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card: impl FnOnce(&mut Ui)) {
     const GAP: f32 = 28.0;
     const PADDING: Margin = Margin::symmetric(20, 18);
@@ -196,8 +197,13 @@ pub fn beside(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card
     back.shrink_clip_rect(left);
     picture(back, left);
 
-    let front = &mut ui.new_child(egui::UiBuilder::new().id_salt("card").max_rect(area.with_min_x(split)));
-    t.glass_frame().inner_margin(PADDING).show(front, |ui| {
+    let id = ui.scope_id().with("tidy-beside");
+    let height: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(area.height());
+    // Room for all of it also if it is higher now than it was.
+    let corner = egui::pos2(split, area.center().y - height / 2.0);
+    let place = Rect::from_min_size(corner, vec2(area.right() - split, area.height()));
+    let front = &mut ui.new_child(egui::UiBuilder::new().id_salt("card").max_rect(place));
+    let shown = t.glass_frame().inner_margin(PADDING).show(front, |ui| {
         ui.set_width(ui.available_width());
         let height = area.height() - PADDING.sum().y - 2.0;
         egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
@@ -205,6 +211,11 @@ pub fn beside(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card
             card(ui);
         });
     });
+    let now = shown.response.rect.height();
+    if (now - height).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(id, now));
+        ui.ctx().request_discard("the card beside a picture has another height");
+    }
     ui.advance_cursor_after_rect(area);
 }
 
@@ -279,6 +290,76 @@ pub fn footer<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R
         .resizable(false)
         .frame(frame)
         .show(ui, |ui| ui.with_layout(Layout::left_to_right(Align::Center), add).inner)
+}
+
+/// The strip along the bottom of the whole window, for how things are: `left`
+/// for the device or the connection, `right` (from the right end) for the
+/// rest. Call it before the [`sidebar`].
+pub fn status_bar(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
+    let t = Theme::of(ui.ctx());
+    let frame = Frame::NONE.fill(t.groove).inner_margin(Margin::symmetric(16, 0));
+    egui::Panel::bottom("tidy-status")
+        .exact_size(30.0)
+        .show_separator_line(false)
+        .resizable(false)
+        .frame(frame)
+        .show(ui, |ui| {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 18.0;
+                left(ui);
+                ui.with_layout(Layout::right_to_left(Align::Center), right);
+            });
+        });
+}
+
+/// How something is, for the dot in front of a [`status`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Only text, without a dot.
+    Plain,
+    /// It is there, or works.
+    Good,
+    /// It is not there.
+    Idle,
+    /// It needs attention.
+    Warning,
+    /// It went wrong.
+    Error,
+}
+
+/// A short text with a dot that says how it is, for a [`status_bar`].
+pub fn status(ui: &mut Ui, status: Status, text: &str) -> Response {
+    let t = Theme::of(ui.ctx());
+    let dot = if status == Status::Plain { 0.0 } else { 16.0 };
+    let font = regular(size::SMALL + 0.5);
+    let width = crate::width_of(ui, text, font.clone()) + 1.0 + dot;
+    let room = vec2(width.min(ui.available_width()), 20.0);
+    let (rect, response) = ui.allocate_exact_size(room, Sense::hover());
+    let at = egui::pos2(rect.left() + 4.0, rect.center().y);
+    match status {
+        Status::Plain => {}
+        Status::Idle => {
+            ui.painter().circle_stroke(at, 3.3, Stroke::new(1.4, t.dim));
+        }
+        Status::Good => {
+            ui.painter().circle_filled(at, 4.0, t.good);
+        }
+        Status::Warning => {
+            ui.painter().circle_filled(at, 4.0, t.warning);
+        }
+        Status::Error => {
+            ui.painter().circle_filled(at, 4.0, t.error);
+        }
+    }
+    let ink = match status {
+        Status::Error => t.error,
+        Status::Warning => t.warning,
+        Status::Good => t.text,
+        Status::Plain | Status::Idle => t.dim,
+    };
+    paint_line(ui, rect.with_min_x(rect.left() + dot), text, font, ink);
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    response
 }
 
 /// The rest of the window: the page itself. Call it last.

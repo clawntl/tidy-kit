@@ -1,7 +1,7 @@
 //! Every control on one page. `cargo run --example gallery`
 
 use eframe::egui::{self, Ui};
-use tidy_ui::{Button, Choice, Glyph, Row};
+use tidy_ui::{Button, Choice, Glyph, Row, Status};
 
 struct Gallery {
     page: usize,
@@ -13,12 +13,23 @@ struct Gallery {
     search: String,
     unit: &'static str,
     asking: bool,
+    reverse: bool,
 }
 
 impl eframe::App for Gallery {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let theme = if self.dark { egui::Theme::Dark } else { egui::Theme::Light };
         ui.ctx().set_theme(theme);
+        tidy_ui::status_bar(
+            ui,
+            |ui| {
+                tidy_ui::status(ui, Status::Good, "Device connected");
+                tidy_ui::status(ui, Status::Idle, "Nothing running");
+            },
+            |ui| {
+                tidy_ui::status(ui, Status::Plain, "All changes saved");
+            },
+        );
         tidy_ui::sidebar(ui, |ui| {
             tidy_ui::groove(ui, |ui| {
                 let pages = [("Controls", Glyph::Sliders), ("Stage", Glyph::Cube), ("About", Glyph::Window)];
@@ -31,7 +42,6 @@ impl eframe::App for Gallery {
                 }
             });
         });
-        tidy_ui::footer(ui, |ui| tidy_ui::note(ui, "Changes are saved as you make them."));
         tidy_ui::page(ui, |ui| {
             tidy_ui::heading_with(ui, "Controls", "Everything in tidy-ui", |ui| {
                 tidy_ui::button(ui, "Reset", Button::Normal)
@@ -69,14 +79,23 @@ impl eframe::App for Gallery {
                 tidy_ui::row(ui, "Slider", "", |ui| {
                     tidy_ui::slider(ui, "Slider", &mut self.speed, 0.1..=5.0)
                 });
+                tidy_ui::picture_row(
+                    ui,
+                    |_, _| (),
+                    "Level",
+                    |ui| {
+                        tidy_ui::icon_toggle(ui, Glyph::Swap, "Reverse", &mut self.reverse);
+                        tidy_ui::level(ui, "Level", &mut self.speed, Some(&mut self.on), 0.1..=5.0);
+                    },
+                );
                 tidy_ui::rule(ui);
                 let views = [(0, "Part"), (1, "Assembly"), (2, "Drawing")];
                 tidy_ui::row(ui, "Segments", "", |ui| tidy_ui::segments(ui, &mut self.view, &views));
                 tidy_ui::rule(ui);
                 let units = [("mm", "Millimetres"), ("in", "Inches")].map(|(value, name)| Choice {
-                    value,
-                    name,
                     icon: Some(Glyph::Cube.into()),
+                    enabled: value == "mm",
+                    ..Choice::new(value, name)
                 });
                 tidy_ui::row(ui, "Dropdown", "", |ui| {
                     tidy_ui::dropdown(ui, "Unit", &mut self.unit, &units, tidy_ui::size::FIELD)
@@ -136,6 +155,7 @@ fn main() -> eframe::Result {
                 search: String::new(),
                 unit: "mm",
                 asking: false,
+                reverse: false,
             }))
         }),
     )

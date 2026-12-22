@@ -47,6 +47,8 @@ pub enum Glyph {
     Folder,
     /// Something to download.
     Download,
+    /// The other way round.
+    Swap,
 }
 
 impl From<Glyph> for Icon {
@@ -166,6 +168,12 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: Icon, ink: Color32) {
             lines(&[(8.0, 1.8), (8.0, 10.2)]);
             lines(&[(4.6, 7.0), (8.0, 10.4), (11.4, 7.0)]);
             lines(&[(2.0, 10.8), (2.0, 13.8), (14.0, 13.8), (14.0, 10.8)]);
+        }
+        Glyph::Swap => {
+            lines(&[(2.0, 5.2), (13.6, 5.2)]);
+            lines(&[(10.6, 2.2), (13.8, 5.2), (10.6, 8.2)]);
+            lines(&[(14.0, 10.8), (2.4, 10.8)]);
+            lines(&[(5.4, 7.8), (2.2, 10.8), (5.4, 13.8)]);
         }
     }
 }

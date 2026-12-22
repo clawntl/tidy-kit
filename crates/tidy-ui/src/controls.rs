@@ -177,69 +177,182 @@ pub fn tabs<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, &st
     changed
 }
 
-/// A slider for a factor, with its value in percent to read and to type.
-/// Moves evenly in steps of how much it changes, so 100 % is in the middle
-/// of 10 % to 1000 %. A double click goes back to 100 %.
-pub fn slider(ui: &mut Ui, name: &str, value: &mut f32, range: RangeInclusive<f32>) -> Response {
+/// The groove and handle of a slider for a factor. Moves evenly in steps of how
+/// much it changes, so 100 % is in the middle of 10 % to 1000 %. With `on`, its
+/// left end means off; the value stays what it was then.
+fn track(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut f32,
+    on: Option<&mut bool>,
+    range: &RangeInclusive<f32>,
+    width: f32,
+) -> Response {
+    const KNOB: f32 = 8.5;
+    /// From "off" to the lowest value.
+    const OFF: f32 = 12.0;
     let t = Theme::of(ui.ctx());
     let (low, high) = (range.start().max(f32::MIN_POSITIVE).ln(), range.end().ln());
-    let before = *value;
+    let mut always = true;
+    let start = if on.is_some() { OFF } else { 0.0 };
+    let on = on.unwrap_or(&mut always);
+    let before = (*value, *on);
+    let (rect, mut response) = ui.allocate_exact_size(vec2(width, size::CONTROL), Sense::click_and_drag());
+    let line = Rect::from_center_size(rect.center(), vec2(rect.width() - 2.0 * KNOB, 6.0));
+    let scale = line.left() + start..=line.right();
+    if response.double_clicked() {
+        *value = 1.0;
+        *on = true;
+    } else if let Some(p) =
+        response.interact_pointer_pos().filter(|_| response.dragged() || response.clicked())
+    {
+        *on = start == 0.0 || p.x >= line.left() + start / 2.0;
+        if *on {
+            let part = ((p.x - scale.start()) / (scale.end() - scale.start())).clamp(0.0, 1.0);
+            let percent = (egui::lerp(low..=high, part).exp() * 100.0).round();
+            // Easy to hit in passing.
+            *value = if (percent - 100.0).abs() <= 3.0 { 1.0 } else { percent / 100.0 };
+        }
+    }
+    if response.has_focus() {
+        let step = ui.input(|i| {
+            i.num_presses(egui::Key::ArrowRight) as f32 - i.num_presses(egui::Key::ArrowLeft) as f32
+        });
+        if step > 0.0 && !*on {
+            *on = true;
+        } else if step < 0.0 && start > 0.0 && *value <= *range.start() {
+            *on = false;
+        } else {
+            *value += step * 0.05;
+        }
+    }
+    *value = value.clamp(*range.start(), *range.end());
+    let part = ((value.ln() - low) / (high - low)).clamp(0.0, 1.0);
+    let x = if *on { egui::lerp(scale, part) } else { line.left() };
+    let at = pos2(x, line.center().y);
+    let long = line.expand2(vec2(KNOB, 0.0));
+    let done = Rect::from_min_max(long.min, pos2(at.x, long.bottom()));
+    ui.painter().rect_filled(long, 3.0, faded(ui, t.groove));
+    if *on {
+        ui.painter().rect_filled(done, 3.0, faded(ui, t.accent));
+    }
+    handle(ui, at, if response.dragged() { KNOB + 1.0 } else { KNOB });
+    if response.has_focus() {
+        ui.painter().circle_stroke(at, KNOB + 3.0, Stroke::new(2.0, t.accent));
+    }
+    hand(ui, &response);
+    let read = if *on { f64::from(*value) } else { 0.0 };
+    response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), read, name));
+    if (*value, *on) != before {
+        response.mark_changed();
+    }
+    response
+}
+
+/// A factor in percent, to read, drag and type.
+fn percent(ui: &mut Ui, value: &mut f32, range: &RangeInclusive<f32>, width: f32) -> bool {
+    let mut percent = *value * 100.0;
+    let range = range.start() * 100.0..=range.end() * 100.0;
+    let number = egui::DragValue::new(&mut percent).range(range).max_decimals(0).suffix(" %");
+    let changed = ui.add_sized(vec2(width, size::CONTROL), number).changed();
+    if changed {
+        *value = percent / 100.0;
+    }
+    changed
+}
+
+/// A slider for a factor, with its value in percent to read and to type. 100 %
+/// is in the middle of 10 % to 1000 %. A double click goes back to 100 %.
+pub fn slider(ui: &mut Ui, name: &str, value: &mut f32, range: RangeInclusive<f32>) -> Response {
+    let t = Theme::of(ui.ctx());
     ui.allocate_ui_with_layout(
         vec2(250.0, size::CONTROL),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            let (rect, mut response) =
-                ui.allocate_exact_size(vec2(180.0, size::CONTROL), Sense::click_and_drag());
-            const KNOB: f32 = 8.5;
-            let track = Rect::from_center_size(rect.center(), vec2(rect.width() - 2.0 * KNOB, 6.0));
-            if response.double_clicked() {
-                *value = 1f32.clamp(*range.start(), *range.end());
-            } else if let Some(p) =
-                response.interact_pointer_pos().filter(|_| response.dragged() || response.clicked())
-            {
-                let part = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
-                let percent = (egui::lerp(low..=high, part).exp() * 100.0).round();
-                // Easy to hit in passing.
-                *value = if (percent - 100.0).abs() <= 3.0 { 1.0 } else { percent / 100.0 };
-            }
-            if response.has_focus() {
-                let step = ui.input(|i| {
-                    i.num_presses(egui::Key::ArrowRight) as f32 - i.num_presses(egui::Key::ArrowLeft) as f32
-                });
-                *value += step * 0.05;
-            }
-            *value = value.clamp(*range.start(), *range.end());
-            let part = ((value.ln() - low) / (high - low)).clamp(0.0, 1.0);
-            let at = pos2(egui::lerp(track.x_range(), part), track.center().y);
-            let long = track.expand2(vec2(KNOB, 0.0));
-            let done = Rect::from_min_max(long.min, pos2(at.x, long.bottom()));
-            ui.painter().rect_filled(long, 3.0, faded(ui, t.groove));
-            ui.painter().rect_filled(done, 3.0, faded(ui, t.accent));
-            handle(ui, at, if response.dragged() { KNOB + 1.0 } else { KNOB });
-            if response.has_focus() {
-                ui.painter().circle_stroke(at, KNOB + 3.0, Stroke::new(2.0, t.accent));
-            }
-            hand(ui, &response);
-            response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), f64::from(*value), name));
-            let mut percent = *value * 100.0;
-            let range = range.start() * 100.0..=range.end() * 100.0;
+            let mut response = track(ui, name, value, None, &range, 180.0);
             // A value, so sunk like the other fields.
             let widgets = &mut ui.visuals_mut().widgets;
             for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
                 state.weak_bg_fill = t.groove;
             }
-            let number = egui::DragValue::new(&mut percent).range(range).max_decimals(0).suffix(" %");
-            if ui.add_sized(vec2(60.0, size::CONTROL), number).changed() {
-                *value = percent / 100.0;
-            }
-            if *value != before {
+            if percent(ui, value, &range, 60.0) {
                 response.mark_changed();
             }
             response
         },
     )
     .inner
+}
+
+/// A [`slider`] for a place with many of them: as wide as there is room, and
+/// its value is plain text until the pointer is on it. With `on`, it can be
+/// switched off by dragging it to the left end.
+pub fn level(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut f32,
+    mut on: Option<&mut bool>,
+    range: RangeInclusive<f32>,
+) -> Response {
+    const NUMBER: f32 = 52.0;
+    const GAP: f32 = 8.0;
+    let t = Theme::of(ui.ctx());
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(
+        vec2(width, size::CONTROL),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            let mut response = track(ui, name, value, on.as_deref_mut(), &range, width - NUMBER - GAP);
+            if on.is_some_and(|on| !*on) {
+                let (rect, _) = ui.allocate_exact_size(vec2(NUMBER, size::CONTROL), Sense::hover());
+                let font = regular(size::BODY);
+                let text = Rect::from_center_size(
+                    rect.center(),
+                    vec2(width_of(ui, "Off", font.clone()) + 1.0, rect.height()),
+                );
+                paint_line(ui, text, "Off", font, faded(ui, t.dim));
+                return response;
+            }
+            let widgets = &mut ui.visuals_mut().widgets;
+            widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+            for state in [&mut widgets.hovered, &mut widgets.active] {
+                state.weak_bg_fill = t.groove;
+            }
+            if percent(ui, value, &range, NUMBER) {
+                response.mark_changed();
+            }
+            response
+        },
+    )
+    .inner
+}
+
+/// An on/off choice as a small picture, for a line that has a main control
+/// already. `name` shows under the pointer.
+pub fn icon_toggle(ui: &mut Ui, icon: impl Into<Icon>, name: &str, on: &mut bool) -> Response {
+    let t = Theme::of(ui.ctx());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    if *on {
+        ui.painter().rect_filled(rect, size::RADIUS, faded(ui, t.selected));
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, size::RADIUS, t.plate);
+    }
+    let ink = match *on {
+        true => t.selected_text,
+        false if response.hovered() => t.text,
+        false => t.dim,
+    };
+    icon::paint(ui, rect, icon.into(), faded(ui, ink));
+    focus_ring(ui, &response, rect, f32::from(size::RADIUS));
+    hand(ui, &response);
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, ui.is_enabled(), *on, name));
+    response.on_hover_text(name)
 }
 
 /// A field for one line.
@@ -298,6 +411,18 @@ pub struct Choice<'a, T> {
     pub name: &'a str,
     /// Its picture.
     pub icon: Option<Icon>,
+    /// A word at the right end, less important.
+    pub note: &'a str,
+    /// It can be chosen now. The others are grey.
+    pub enabled: bool,
+}
+
+impl<'a, T> Choice<'a, T> {
+    /// One that can be chosen, without a picture. For the rest, use
+    /// `Choice { icon, ..Choice::new(value, name) }`.
+    pub const fn new(value: T, name: &'a str) -> Self {
+        Self { value, name, icon: None, note: "", enabled: true }
+    }
 }
 
 /// The closed field of a list that opens.
@@ -335,7 +460,7 @@ fn opened<R>(
 ) -> Option<R> {
     let t = Theme::of(ui.ctx());
     // Text over text: less shows through than of a card.
-    let frame = Theme { see_through: 0.4 * t.see_through, ..t }
+    let frame = Theme { see_through: 0.15 * t.see_through, ..t }
         .glass_frame()
         .corner_radius(size::GROOVE_RADIUS)
         .inner_margin(egui::Margin::same(size::GROOVE_MARGIN));
@@ -364,8 +489,9 @@ pub fn dropdown<T: PartialEq + Clone>(
     let chosen = opened(ui, &field, PopupCloseBehavior::CloseOnClick, |ui| {
         let mut chosen = None;
         for o in options {
-            let row = Row { name: o.name, icon: o.icon, selected: o.value == *value, ..Row::default() };
-            if list_row(ui, row).clicked() {
+            let selected = o.value == *value;
+            let row = Row { name: o.name, icon: o.icon, note: o.note, selected, ..Row::default() };
+            if ui.add_enabled_ui(o.enabled, |ui| list_row(ui, row)).inner.clicked() {
                 chosen = Some(o.value.clone());
             }
         }

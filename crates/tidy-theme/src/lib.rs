@@ -66,6 +66,8 @@ pub struct Theme {
     pub error: Color32,
     /// Something needs attention.
     pub warning: Color32,
+    /// Something works, or is there.
+    pub good: Color32,
 }
 
 /// Sizes in points, the same in every theme.
@@ -124,6 +126,7 @@ impl Theme {
         selected_text: rgb(0xB5D5FF),
         error: rgb(0xFF9490),
         warning: rgb(0xF0B65A),
+        good: rgb(0x7FD29A),
     };
 
     /// The light theme.
@@ -151,6 +154,7 @@ impl Theme {
         selected_text: rgb(0x17487A),
         error: rgb(0xA1342C),
         warning: rgb(0x855000),
+        good: rgb(0x1C6337),
     };
 
     /// The theme of the mode that is on.
@@ -326,6 +330,9 @@ mod tests {
                 (t.on_primary, t.primary_hover),
                 (t.error, t.background),
                 (t.warning, t.background),
+                (t.warning, t.groove),
+                (t.error, t.groove),
+                (t.dim, t.groove),
                 (t.warning, over(t.background)),
             ] {
                 let c = contrast(ink, fill);

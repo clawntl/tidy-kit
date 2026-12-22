@@ -3,7 +3,7 @@
 Theme and controls for [egui](https://github.com/emilk/egui) apps, for egui 0.38, and an updater for any app with GitHub releases.
 
 - **`tidy-theme`**: colours (light and dark), sizes and fonts.
-- **`tidy-ui`**: buttons, switches, segments, tabs, sliders, dropdowns, search fields, lists, icons, and the parts of a settings page (sidebar, heading, card, row, stage, beside, columns, dialog, footer).
+- **`tidy-ui`**: buttons, switches, segments, tabs, sliders, dropdowns, search fields, lists, icons, and the parts of a settings page (sidebar, heading, card, row, stage, beside, columns, dialog, footer, status bar).
 - **`tidy-update`**: finds, checks and installs new versions from GitHub releases, on Windows, Linux and macOS. No user interface, no egui.
 - **`tidy-update-ui`**: the page for it: update button, progress, release notes, stable or preview, and a list of all versions.
 
