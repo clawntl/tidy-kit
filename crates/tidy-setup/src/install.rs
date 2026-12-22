@@ -6,8 +6,9 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tidy_pack::setup::{App, FILES};
-use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
+use windows_registry::Key;
 
+use crate::traces::{self, Registry};
 use crate::windows::{self, Folder};
 
 /// The uninstaller, next to the program. `tidy-update` knows the app by it.
@@ -24,6 +25,8 @@ type Result<T> = std::result::Result<T, String>;
 pub struct Plan {
     pub all_users: bool,
     pub folder: PathBuf,
+    /// Nothing but the app is in the folder: all of it goes with the app.
+    pub own_folder: bool,
     pub desktop: bool,
 }
 
@@ -32,8 +35,10 @@ pub struct Plan {
 pub struct Places {
     start_menu: PathBuf,
     desktop: PathBuf,
-    /// Tests leave the registry alone.
-    list: Option<&'static Key>,
+    /// Where the folders with settings are.
+    data: Vec<PathBuf>,
+    /// Tests leave it alone.
+    registry: Option<Registry>,
 }
 
 impl Places {
@@ -41,17 +46,14 @@ impl Places {
         Ok(Self {
             start_menu: windows::folder(Folder::StartMenu { all_users })?,
             desktop: windows::folder(Folder::Desktop { all_users })?,
-            list: Some(list(all_users)),
+            data: traces::data_folders(all_users),
+            registry: Some(Registry { all_users }),
         })
     }
 
     pub fn has_desktop_link(&self, app: &App) -> bool {
         link(&self.desktop, app).exists()
     }
-}
-
-fn list(all_users: bool) -> &'static Key {
-    if all_users { LOCAL_MACHINE } else { CURRENT_USER }
 }
 
 fn link(folder: &Path, app: &App) -> PathBuf {
@@ -79,7 +81,7 @@ fn keys(app: &App) -> impl Iterator<Item = String> {
 /// Looks for the app, for the user or for all.
 pub fn find(app: &App, all_users: bool) -> Option<Found> {
     keys(app).find_map(|key| {
-        let key = list(all_users).open(key).ok()?;
+        let key = Registry { all_users }.main().open(key).ok()?;
         let folder = PathBuf::from(key.get_string("InstallLocation").ok()?.trim_end_matches('\\'));
         let there = folder.is_absolute() && folder.join(app.exe()).exists();
         there.then(|| Found {
@@ -96,6 +98,8 @@ pub fn find(app: &App, all_users: bool) -> Option<Found> {
 struct Record {
     version: String,
     all_users: bool,
+    /// The folder was made for the app.
+    own_folder: bool,
     /// Relative to the folder.
     files: Vec<String>,
 }
@@ -114,9 +118,20 @@ fn is_inside(path: &Path) -> bool {
     path.components().all(|c| matches!(c, Component::Normal(_))) && path.components().next().is_some()
 }
 
-/// Whether the uninstaller in this folder needs an administrator.
-pub fn is_for_all(folder: &Path) -> bool {
-    Record::of(folder).all_users
+/// What was installed in this folder, for the uninstaller.
+pub fn installed(folder: &Path) -> Plan {
+    let record = Record::of(folder);
+    Plan { all_users: record.all_users, folder: folder.into(), own_folder: record.own_folder, desktop: false }
+}
+
+/// Whether the app has this folder for itself: it is not there yet, or empty,
+/// or the app has it already (`taken` if an older installer made it).
+pub fn is_own(folder: &Path, taken: bool) -> bool {
+    let empty = fs::read_dir(folder).map_or(true, |mut f| f.next().is_none());
+    match folder.join(RECORD).exists() {
+        true => Record::of(folder).own_folder,
+        false => empty || taken,
+    }
 }
 
 fn failed(what: &str, path: &Path) -> impl FnOnce(io::Error) -> String {
@@ -218,8 +233,12 @@ pub fn install(
     } else {
         let _ = fs::remove_file(desktop);
     }
-    if let Some(list) = places.list {
-        enter(app, list, folder).map_err(|e| format!("The registry cannot be changed: {}", e.message()))?;
+    if let Some(registry) = places.registry {
+        let failed = |e: ::windows::core::Error| format!("The registry cannot be changed: {}", e.message());
+        enter(app, registry.main(), folder).map_err(failed)?;
+        if app.path {
+            registry.set_path(folder, true).map_err(failed)?;
+        }
     }
     if app.inno.is_some() {
         for file in ["unins000.exe", "unins000.dat", "unins000.msg"] {
@@ -274,7 +293,12 @@ fn replace(app: &App, files: &[u8], setup: &Path, plan: &Plan, new: &Path, tell:
     names.extend(
         in_use.iter().filter_map(|f| Some(f.strip_prefix(folder).ok()?.to_string_lossy().into_owned())),
     );
-    let record = Record { version: app.version.clone(), all_users: plan.all_users, files: names };
+    let record = Record {
+        version: app.version.clone(),
+        all_users: plan.all_users,
+        own_folder: plan.own_folder,
+        files: names,
+    };
     let file = folder.join(RECORD);
     tidy_store::write(&file, &record).map_err(failed("cannot be written", &file))
 }
@@ -293,7 +317,7 @@ fn enter(app: &App, list: &Key, folder: &Path) -> windows_registry::Result<()> {
         ("InstallLocation", &folder.display().to_string()),
         ("URLInfoAbout", &app.homepage),
         ("UninstallString", &uninstall),
-        ("QuietUninstallString", &format!("{uninstall} /VERYSILENT")),
+        ("QuietUninstallString", &format!("{uninstall} --silent")),
     ] {
         key.set_string(name, value)?;
     }
@@ -306,9 +330,11 @@ fn enter(app: &App, list: &Key, folder: &Path) -> windows_registry::Result<()> {
     Ok(())
 }
 
-/// Removes the app from this folder: only what was installed. The uninstaller
-/// itself stays, for [`windows::delete_after`].
-pub fn remove(app: &App, folder: &Path, places: &Places) -> Result<()> {
+/// Removes the app and everything of it. The uninstaller stays, with the
+/// folder, for [`windows::delete_after`]. If something cannot be deleted, the
+/// app stays in Windows' list, and this can be done again.
+pub fn remove(app: &App, plan: &Plan, places: &Places) -> Result<()> {
+    let folder = &plan.folder;
     let mut record = Record::of(folder);
     if record.files.is_empty() {
         return Err(format!("{} has no list of what was installed.", folder.display()));
@@ -323,14 +349,30 @@ pub fn remove(app: &App, folder: &Path, places: &Places) -> Result<()> {
     }
     record.files.retain(|f| f != UNINSTALLER);
     delete(folder, &record.files);
-    let _ = fs::remove_file(folder.join(RECORD));
-    for place in [&places.start_menu, &places.desktop] {
+    if record.own_folder {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            if [UNINSTALLER, RECORD].iter().all(|f| entry.file_name() != *f) {
+                traces::delete_all(&entry.path())?;
+            }
+        }
+    }
+    remove_settings(app, places)?;
+    for place in [&places.start_menu, &places.start_menu.join("Startup"), &places.desktop] {
         let _ = fs::remove_file(link(place, app));
     }
-    if let Some(list) = places.list {
-        let _ = list.remove_tree(list_key(&app.id));
+    if let Some(registry) = places.registry {
+        // Also if this version of the app does not put itself there.
+        registry.set_path(folder, false).map_err(|e| format!("PATH cannot be changed: {}", e.message()))?;
+        registry.remove(app, folder);
+        let _ = registry.main().remove_tree(list_key(&app.id));
     }
+    let _ = fs::remove_file(folder.join(RECORD));
     Ok(())
+}
+
+/// Deletes the app's settings and what it has downloaded.
+pub fn remove_settings(app: &App, places: &Places) -> Result<()> {
+    traces::remove_data(app, &places.data)
 }
 
 #[cfg(test)]
@@ -351,7 +393,7 @@ mod tests {
         fn new(name: &str) -> Self {
             let root = std::env::temp_dir().join(format!("tidy-setup-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
-            for folder in ["menu", "desktop"] {
+            for folder in ["menu/Startup", "desktop", "Roaming"] {
                 fs::create_dir_all(root.join(folder)).unwrap();
             }
             fs::write(root.join("setup.exe"), "setup").unwrap();
@@ -359,10 +401,17 @@ mod tests {
                 name: "Some App".into(),
                 program: "some-app".into(),
                 version: "1".into(),
+                folders: vec!["Vendor/Some App".into()],
                 ..App::default()
             };
-            let plan = Plan { all_users: false, folder: root.join("Some App"), desktop: true };
-            let places = Places { start_menu: root.join("menu"), desktop: root.join("desktop"), list: None };
+            let folder = root.join("Some App");
+            let plan = Plan { all_users: false, folder, own_folder: true, desktop: true };
+            let places = Places {
+                start_menu: root.join("menu"),
+                desktop: root.join("desktop"),
+                data: vec![root.join("Roaming")],
+                registry: None,
+            };
             Self { root, app, plan, places }
         }
 
@@ -426,10 +475,54 @@ mod tests {
         assert!(!t.plan.folder.join("data").exists());
         assert!(!t.root.join("desktop/Some App.lnk").exists());
 
-        remove(&t.app, &t.plan.folder, &t.places).unwrap();
-        assert_eq!(t.there(), texts(&[("mine.txt", "mine"), setup]));
-        assert_eq!(fs::read_dir(t.root.join("menu")).unwrap().count(), 0);
-        assert!(remove(&t.app, &t.plan.folder, &t.places).is_err(), "nothing known to be installed");
+        // Settings survive an update, and nothing survives the removal.
+        let data = t.root.join("Roaming");
+        fs::create_dir_all(data.join("Vendor/Some App/deep")).unwrap();
+        fs::write(data.join("Vendor/Some App/deep/settings.json"), "{}").unwrap();
+        fs::create_dir_all(data.join("Temp/tidy-update-some-app-1-2")).unwrap();
+        fs::create_dir_all(data.join("Temp/tidy-update-some-app2-1-2")).unwrap();
+        fs::write(data.join("other.txt"), "").unwrap();
+        fs::write(t.root.join("menu/Startup/Some App.lnk"), "").unwrap();
+        t.install(&[("some-app.exe", "three")]).unwrap();
+        assert!(data.join("Vendor/Some App/deep/settings.json").exists());
+        remove(&t.app, &t.plan, &t.places).unwrap();
+        assert_eq!(t.there(), texts(&[setup]));
+        let left = |folder: &Path| fs::read_dir(folder).unwrap().count();
+        assert_eq!((left(&t.root.join("menu/Startup")), left(&t.root.join("menu"))), (0, 1));
+        assert!(!data.join("Vendor").exists() && data.join("other.txt").exists());
+        assert_eq!(left(&data.join("Temp")), 1);
+        assert!(remove(&t.app, &t.plan, &t.places).is_err(), "nothing known to be installed");
+    }
+
+    #[test]
+    fn a_folder_with_other_things_keeps_them() {
+        let mut t = Test::new("shared");
+        let folder = t.plan.folder.clone();
+        assert!(is_own(&folder, false));
+        fs::create_dir_all(&folder).unwrap();
+        assert!(is_own(&folder, false));
+        fs::write(folder.join("mine.txt"), "mine").unwrap();
+        assert!(!is_own(&folder, false) && is_own(&folder, true));
+        t.plan.own_folder = false;
+        t.install(&[("some-app.exe", "one"), ("data/a.txt", "a")]).unwrap();
+        assert!(!is_own(&folder, true) && !installed(&folder).own_folder);
+        remove(&t.app, &t.plan, &t.places).unwrap();
+        assert_eq!(t.there(), texts(&[("mine.txt", "mine"), ("uninstall.exe", "setup")]));
+    }
+
+    #[test]
+    fn a_failed_removal_can_be_repeated() {
+        let t = Test::new("again");
+        t.install(&[("some-app.exe", "one")]).unwrap();
+        let settings = t.root.join("Roaming/Vendor/Some App");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(settings.join("log.txt"), "").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(settings.join("log.txt")).unwrap();
+        let e = remove(&t.app, &t.plan, &t.places).unwrap_err();
+        assert!(e.contains("cannot be deleted"), "{e}");
+        drop(held);
+        remove(&t.app, &t.plan, &t.places).unwrap();
+        assert!(!settings.exists());
     }
 
     #[test]
@@ -478,7 +571,7 @@ mod tests {
         let files =
             vec!["../precious.txt".into(), precious.to_string_lossy().into_owned(), "some-app.exe".into()];
         tidy_store::write(&t.plan.folder.join(RECORD), &Record { files, ..Record::default() }).unwrap();
-        remove(&t.app, &t.plan.folder, &t.places).unwrap();
+        remove(&t.app, &t.plan, &t.places).unwrap();
         assert!(precious.exists());
     }
 }

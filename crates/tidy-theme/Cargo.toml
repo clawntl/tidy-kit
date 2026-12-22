@@ -4,7 +4,7 @@ description = "Colours, sizes and fonts for egui apps, light and dark"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "MIT AND OFL-1.1"
+license = "GPL-3.0-only AND OFL-1.1"
 repository.workspace = true
 
 [lints]

@@ -294,9 +294,14 @@ impl Job {
                 let own = self.exe.parent().is_some_and(files::writable);
                 let log = file.with_extension("log");
                 let mut command = Command::new(file);
-                command.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]);
-                command.arg(if own { "/CURRENTUSER" } else { "/ALLUSERS" });
-                command.arg(format!("/LOG={}", log.display()));
+                if self.exe.with_file_name("uninstall.exe").exists() {
+                    command.args(["--silent", if own { "--me" } else { "--everyone" }]);
+                    command.arg(format!("--log={}", log.display()));
+                } else {
+                    command.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]);
+                    command.arg(if own { "/CURRENTUSER" } else { "/ALLUSERS" });
+                    command.arg(format!("/LOG={}", log.display()));
+                }
                 run_installer(command)
             }
             Kind::Msi => {

@@ -11,7 +11,7 @@ use tidy_app::{Shot, Start};
 use tidy_pack::setup::ICON;
 use tidy_ui::Button;
 
-use crate::install::Plan;
+use crate::install::{self, Plan};
 use crate::windows;
 use crate::work::{Job, Stop, Task, default_folder};
 
@@ -147,9 +147,22 @@ impl Window {
             (Step::Ask, Task::Install { .. }) => self.ask_install(ui),
             (Step::Ask, Task::Remove) => {
                 let title = format!("Remove {}?", self.job.app.name);
-                tidy_ui::heading(ui, &title, "Your settings are kept.");
+                tidy_ui::heading(
+                    ui,
+                    &title,
+                    "This deletes its files, its settings and its entries in Windows.",
+                );
                 tidy_ui::card(ui, None, |ui| {
-                    tidy_ui::row(ui, "Folder", &self.plan.folder.display().to_string(), |_| ());
+                    let hint = match self.plan.own_folder {
+                        true => "With everything in it",
+                        false => "Other files in it are kept",
+                    };
+                    let folder = format!("{}\n{hint}", self.plan.folder.display());
+                    tidy_ui::row(ui, "Folder", &folder, |_| ());
+                    if !self.job.app.folders.is_empty() {
+                        let who = if self.plan.all_users { "Of all users of this computer" } else { "Yours" };
+                        tidy_ui::row(ui, "Settings", who, |_| ());
+                    }
                 });
             }
             (Step::Waiting, _) => {
@@ -201,6 +214,7 @@ impl Window {
                     && !self.chosen
                     && let Ok(folder) = default_folder(&self.job.app, self.plan.all_users)
                 {
+                    self.plan.own_folder = install::is_own(&folder, false);
                     self.plan.folder = folder;
                 }
                 tidy_ui::row(ui, "Folder", &self.plan.folder.display().to_string(), |ui| {
@@ -208,6 +222,7 @@ impl Window {
                         && let Some(folder) = windows::choose_folder()
                     {
                         self.plan.folder = own_folder(folder, &self.job.app.name);
+                        self.plan.own_folder = install::is_own(&self.plan.folder, false);
                         self.chosen = true;
                     }
                 });
@@ -318,7 +333,8 @@ mod tests {
             ..App::default()
         };
         let job = Job { app, task, setup: r"C:\nowhere\setup.exe".into() };
-        let plan = Plan { all_users: false, folder: r"C:\nowhere\Some App".into(), desktop: false };
+        let folder = r"C:\nowhere\Some App".into();
+        let plan = Plan { all_users: false, folder, own_folder: true, desktop: false };
         let window = Window { step, ..Window::new(job, plan, Outcome::default()) };
         let builder = Harness::builder().with_size([560.0, 420.0]);
         let mut harness = builder.build_ui_state(

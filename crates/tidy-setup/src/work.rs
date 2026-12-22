@@ -60,24 +60,27 @@ struct Options {
 }
 
 impl Options {
-    /// Unknown ones do nothing, as with Inno Setup.
-    fn parse(args: impl Iterator<Item = String>) -> Self {
+    fn parse(args: impl Iterator<Item = String>) -> Result<Self, String> {
         let mut o = Self::default();
         for arg in args {
-            let (name, value) = arg.split_once('=').unwrap_or((&arg, ""));
-            match name.to_ascii_uppercase().as_str() {
-                "/VERYSILENT" | "/SILENT" => o.silent = true,
-                "/CURRENTUSER" => o.all_users = Some(false),
-                "/ALLUSERS" => o.all_users = Some(true),
-                "/DIR" => o.folder = Some(value.into()).filter(|f: &PathBuf| f.is_absolute()),
-                "/LOG" => o.log = Some(value.into()),
-                "/NOSTART" => o.no_start = true,
-                "/DESKTOP" => o.desktop = Some(value != "0"),
-                "/PARENT" => o.parent = value.parse().ok(),
-                _ => {}
+            let (name, value) = match arg.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (arg.as_str(), None),
+            };
+            match (name, value) {
+                ("--silent", None) => o.silent = true,
+                ("--me", None) => o.all_users = Some(false),
+                ("--everyone", None) => o.all_users = Some(true),
+                ("--folder", Some(f)) if Path::new(f).is_absolute() => o.folder = Some(f.into()),
+                ("--log", Some(f)) => o.log = Some(f.into()),
+                ("--no-start", None) => o.no_start = true,
+                ("--desktop", None) => o.desktop = Some(true),
+                ("--no-desktop", None) => o.desktop = Some(false),
+                ("--parent", Some(id)) if id.parse::<u32>().is_ok() => o.parent = id.parse().ok(),
+                _ => return Err(format!("This is not an option of the installer: {arg}")),
             }
         }
-        o
+        Ok(o)
     }
 }
 
@@ -117,25 +120,31 @@ impl Job {
             return Err(Stop::Running);
         }
         if plan.all_users && !windows::is_admin() {
-            return self.run_as_admin(plan, silent);
+            self.run_as_admin(plan, silent)?;
+            if matches!(self.task, Task::Remove) {
+                // This user's, whose folders can be in other places than the
+                // administrator could find.
+                install::remove_settings(&self.app, &Places::of(false)?)?;
+            }
+            return Ok(());
         }
         let places = Places::of(plan.all_users)?;
         match &self.task {
             Task::Install { files, .. } => {
                 install::install(&self.app, files, &self.setup, plan, &places, tell)?;
             }
-            Task::Remove => install::remove(&self.app, &plan.folder, &places)?,
+            Task::Remove => install::remove(&self.app, plan, &places)?,
         }
         Ok(())
     }
 
     fn run_as_admin(&self, plan: &Plan, silent: bool) -> Result<(), Stop> {
-        let mut args: Vec<String> = ["/VERYSILENT", "/ALLUSERS", "/NOSTART"].map(Into::into).into();
-        args.push(format!("/DIR={}", plan.folder.display()));
-        args.push(format!("/DESKTOP={}", u8::from(plan.desktop)));
+        let mut args: Vec<String> = ["--silent", "--everyone", "--no-start"].map(Into::into).into();
+        args.push(format!("--folder={}", plan.folder.display()));
+        args.push(if plan.desktop { "--desktop" } else { "--no-desktop" }.into());
         if !silent {
             // It also shows what goes wrong.
-            args.push(format!("/PARENT={}", std::process::id()));
+            args.push(format!("--parent={}", std::process::id()));
         }
         match windows::run_as_admin(&self.setup, &args)? {
             Some(0) => Ok(()),
@@ -151,9 +160,9 @@ impl Job {
     }
 
     /// Deletes the uninstaller after this program has ended.
-    fn delete_itself(&self, folder: &Path, parent: Option<u32>) -> Result<(), String> {
+    fn delete_itself(&self, plan: &Plan, parent: Option<u32>) -> Result<(), String> {
         let ids: Vec<u32> = [std::process::id()].into_iter().chain(parent).collect();
-        windows::delete_after(&ids, &self.setup, folder)
+        windows::delete_after(&ids, &self.setup, &plan.folder, plan.own_folder)
     }
 }
 
@@ -171,11 +180,11 @@ fn plan(job: &Job, options: &Options) -> Result<Plan, String> {
             // An update leaves it as it is.
             let there = || Places::of(all_users).is_ok_and(|p| p.has_desktop_link(&job.app));
             let desktop = options.desktop.unwrap_or_else(there);
-            Ok(Plan { all_users, folder, desktop })
+            Ok(Plan { all_users, own_folder: install::is_own(&folder, found.is_some()), folder, desktop })
         }
         Task::Remove => {
             let folder = job.setup.parent().unwrap_or(&job.setup).to_owned();
-            Ok(Plan { all_users: install::is_for_all(&folder), folder, desktop: false })
+            Ok(install::installed(&folder))
         }
     }
 }
@@ -190,7 +199,7 @@ fn silently(job: &Job, plan: &Plan, options: &Options) -> Result<(), Stop> {
     if matches!(job.task, Task::Remove) {
         // With an administrator's rights, the one with those does it.
         if !plan.all_users || windows::is_admin() {
-            job.delete_itself(&plan.folder, options.parent)?;
+            job.delete_itself(plan, options.parent)?;
         }
     } else if !options.no_start {
         job.start(plan);
@@ -201,11 +210,20 @@ fn silently(job: &Job, plan: &Plan, options: &Options) -> Result<(), Stop> {
 pub fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let shot = Shot::from_args(&mut args);
-    let options = Options::parse(args.into_iter());
     let app = windows::resource(APP).and_then(|json| serde_json::from_slice::<App>(json).ok());
     let (Some(app), Ok(setup)) = (app, std::env::current_exe()) else {
         windows::message_error("Setup", "There is no app in this installer. tidy-pack puts one into it.");
         return ExitCode::from(1);
+    };
+    let silent = args.iter().any(|a| a == "--silent");
+    let options = match Options::parse(args.into_iter()) {
+        Ok(options) => options,
+        Err(e) => {
+            if !silent {
+                windows::message_error(&format!("{} Setup", app.name), &e);
+            }
+            return ExitCode::from(1);
+        }
     };
     let task = match windows::resource(FILES) {
         Some(files) => {
@@ -250,7 +268,7 @@ pub fn main() -> ExitCode {
     if result.is_err() {
         // No OpenGL, for example in a virtual machine.
         let question = match removes {
-            true => format!("Remove {}?", job.app.name),
+            true => format!("Remove {} with all its files and settings?", job.app.name),
             false => format!("Install {} {} in {}?", job.app.name, job.app.version, plan.folder.display()),
         };
         if !windows::message_question(&title, &question) {
@@ -269,7 +287,7 @@ pub fn main() -> ExitCode {
     }
     // An administrator's process has done it already.
     if removes && (!plan.all_users || windows::is_admin()) {
-        let _ = job.delete_itself(&plan.folder, None);
+        let _ = job.delete_itself(&plan, None);
     }
     ExitCode::SUCCESS
 }
@@ -279,14 +297,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn options_of_the_updater() {
+    fn options() {
         let parse = |text: &str| Options::parse(text.split(' ').map(Into::into));
-        // As `tidy-update` and the apps' older updaters call it.
-        let o = parse(r"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /LOG=C:\a.log");
+        // As `tidy-update` calls it.
+        let o = parse(r"--silent --me --log=C:\a.log").unwrap();
         let log = Some(r"C:\a.log".into());
         assert_eq!(o, Options { silent: true, all_users: Some(false), log, ..Options::default() });
-        assert_eq!(parse(r"/dir=C:\x=y").folder, Some(r"C:\x=y".into()));
-        assert_eq!(parse("/DIR=here").folder, None);
-        assert_eq!(parse("/ALLUSERS /DESKTOP=0 /PARENT=12").parent, Some(12));
+        assert_eq!(parse(r"--folder=C:\x=y").unwrap().folder, Some(r"C:\x=y".into()));
+        assert_eq!(parse("--everyone --no-desktop --parent=12").unwrap().parent, Some(12));
+        for bad in ["--folder=here", "--folder", "--silent=1", "--parent=x", "/VERYSILENT", "x"] {
+            assert!(parse(bad).unwrap_err().ends_with(bad), "{bad}");
+        }
     }
 }

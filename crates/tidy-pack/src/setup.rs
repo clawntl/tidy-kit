@@ -27,6 +27,9 @@ pub struct App {
     pub homepage: String,
     pub id: String,
     pub running: Vec<String>,
+    pub path: bool,
+    pub folders: Vec<String>,
+    pub registry: Vec<String>,
     pub inno: Option<String>,
     /// The text of the licence.
     pub license: Option<String>,
@@ -73,6 +76,9 @@ pub(crate) fn make(
         homepage: config.homepage.clone(),
         id: windows.id.clone(),
         running: windows.running.clone(),
+        path: windows.path,
+        folders: windows.folders.clone(),
+        registry: windows.registry.clone(),
         inno: windows.inno.clone(),
         license,
     };

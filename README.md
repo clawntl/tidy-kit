@@ -87,9 +87,22 @@ By hand, for the system you are on: `cargo run --release -p tidy-pack -- pack <t
 
 ### The Windows installer
 
-It installs for the user without administrator rights, or for all users if they choose that. It adds the Start menu entry, a desktop shortcut if wanted, and the entry in Windows' list of apps. An update keeps all of that as it was, replaces all files or none, and deletes files that the new version does not have. The uninstaller removes only what was installed.
+It installs for the user without administrator rights, or for all users if they choose that. It adds the Start menu entry, a desktop shortcut if wanted, and the entry in Windows' list of apps. An update keeps all of that as it was, replaces all files or none, and deletes files that the new version does not have.
 
-An app that had an Inno Setup installer can change over: put its `AppId` into `tidy.toml` as `inno`. The new installer updates that installation in its folder, and understands the options that the app's older versions call it with (`/VERYSILENT`, `/CURRENTUSER`, `/ALLUSERS`, `/DIR=`, `/LOG=`). `/NOSTART` keeps it from starting the app after a silent installation.
+The uninstaller leaves nothing: it deletes the app's folder with everything in it, the shortcuts, the app's place in `PATH`, entries that start it with Windows, and what `tidy.toml` names: its settings (`folders`) and its registry keys (`registry`). If the app was installed for all users, that is so for each of them. Only if the folder had other files in it before the app was installed are those kept.
+
+| Option | What it does |
+|---|---|
+| `--silent` | no window; the app is started afterwards |
+| `--me`, `--everyone` | who it is for |
+| `--folder=<folder>` | where to |
+| `--desktop`, `--no-desktop` | with a shortcut on the desktop or without |
+| `--no-start` | does not start the app |
+| `--log=<file>` | writes down what happened |
+
+The exit code is 0 if it worked, 1 if not, 2 if the user said no, and 5 if the app did not close.
+
+An app that had an Inno Setup installer can change over: put its `AppId` into `tidy.toml` as `inno`. The new installer then updates that installation in its folder and takes the old entry out of Windows' list. The app's older versions call it with Inno Setup's options, which it does not know: users of those have to start the new installer once themselves.
 
 Not signed: Windows warns before it runs a downloaded installer, until the author has a certificate.
 

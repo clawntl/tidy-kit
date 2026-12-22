@@ -50,9 +50,10 @@ Keep to these rules; the owner chose them:
 
 ## The installer and the releases
 
-- The updater of every published app calls the installer with Inno Setup's options, and those versions stay in use. Never change what an option or an exit code means (`main.rs` of `tidy-setup`).
+- The updater of every published app calls the installer with its options (`--silent`, `--me`, `--everyone`, `--log=`), and those versions stay in use. Never change what an option or an exit code means (`main.rs` of `tidy-setup`).
 - `id` in `tidy.toml`, the name `uninstall.exe` and the format of `setup.json` are how the installer and the updater find an app. Keep them.
-- The installer replaces all files or none, and deletes only what its list says and only inside the app's folder. It never touches the user's settings.
+- The installer replaces all files or none. An update never touches the user's settings.
+- The uninstaller leaves nothing of the app (the owner's wish): its folder, settings, shortcuts, `PATH`, start entries, registry keys. It must never delete anything else: `config.rs` of `tidy-pack` refuses folders and keys that others share, and a folder that had other files in it before is kept with them. Whatever the installer adds to Windows, `traces.rs` has to take out again, and `test-setup.ps1` has to check it.
 - Do not install anything on the owner's computer to test it. Tests of `install.rs` use a temporary folder and leave the registry alone; `sample/test-setup.ps1` does the real thing in CI only. Tests of the window never press Install or Remove. To see the window, make the sample's installer and run it with `--screenshot`.
 - What is not tested: installing for all users from a normal account (the question for the administrator's permission), and the publishing job of `app.yml`, until an app uses it.
 - `app.yml` runs in other repositories with the right to write to them. Give it inputs through `env`, never inside a script.

@@ -6,7 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use windows::Win32::Foundation::{CloseHandle, HWND};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
     IPersistFile,
@@ -20,14 +20,15 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows::Win32::UI::Shell::{
-    FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_ProgramFiles, FOLDERID_Programs,
-    FOLDERID_PublicDesktop, FOLDERID_System, FOLDERID_UserProgramFiles, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
-    FileOpenDialog, IFileOpenDialog, IShellLinkW, IsUserAnAdmin, KF_FLAG_DONT_VERIFY,
-    SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SHGetKnownFolderPath, SIGDN_FILESYSPATH, ShellExecuteExW,
-    ShellLink,
+    FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_ProgramFiles,
+    FOLDERID_Programs, FOLDERID_PublicDesktop, FOLDERID_RoamingAppData, FOLDERID_System,
+    FOLDERID_UserProgramFiles, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
+    IShellLinkW, IsUserAnAdmin, KF_FLAG_DONT_VERIFY, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    SHGetKnownFolderPath, SIGDN_FILESYSPATH, ShellExecuteExW, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_YESNO, MessageBoxW, SW_SHOWNORMAL,
+    HWND_BROADCAST, IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_YESNO, MessageBoxW, SMTO_ABORTIFHUNG,
+    SW_SHOWNORMAL, SendMessageTimeoutW, WM_SETTINGCHANGE,
 };
 use windows::core::{GUID, HSTRING, Interface, PCWSTR, w};
 
@@ -57,9 +58,19 @@ pub fn resource(name: &str) -> Option<&'static [u8]> {
 /// A folder of Windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Folder {
-    Programs { all_users: bool },
-    StartMenu { all_users: bool },
-    Desktop { all_users: bool },
+    Programs {
+        all_users: bool,
+    },
+    StartMenu {
+        all_users: bool,
+    },
+    Desktop {
+        all_users: bool,
+    },
+    /// `%APPDATA%` of the user.
+    Roaming,
+    /// `%LOCALAPPDATA%` of the user.
+    Local,
     System,
 }
 
@@ -71,6 +82,8 @@ pub fn folder(which: Folder) -> Result<PathBuf, String> {
         Folder::StartMenu { all_users: false } => FOLDERID_Programs,
         Folder::Desktop { all_users: true } => FOLDERID_PublicDesktop,
         Folder::Desktop { all_users: false } => FOLDERID_Desktop,
+        Folder::Roaming => FOLDERID_RoamingAppData,
+        Folder::Local => FOLDERID_LocalAppData,
         Folder::System => FOLDERID_System,
     };
     // SAFETY: the text ends with a zero, and is freed after it was copied.
@@ -95,6 +108,18 @@ pub fn is_running(name: &str) -> bool {
     unsafe {
         let mutex = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &HSTRING::from(name));
         mutex.map(|m| CloseHandle(m)).is_ok()
+    }
+}
+
+/// Tells the programs that run, above all the Explorer, that `PATH` is
+/// another one. Those that are started from now on have it.
+pub fn environment_changed() {
+    let text = w!("Environment");
+    // SAFETY: the text ends with a zero and is a constant; Windows copies it
+    // for the other programs.
+    unsafe {
+        let text = LPARAM(text.as_ptr() as isize);
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), text, SMTO_ABORTIFHUNG, 1000, None);
     }
 }
 
@@ -197,16 +222,19 @@ pub fn choose_folder() -> Option<PathBuf> {
     }
 }
 
-/// Deletes a file, and its folder if that is empty, once these processes have
+/// Deletes a file, and its folder if that is empty or `all` is set, once these processes have
 /// ended: a program cannot delete itself.
-pub fn delete_after(processes: &[u32], file: &Path, folder: &Path) -> Result<(), String> {
+pub fn delete_after(processes: &[u32], file: &Path, folder: &Path, all: bool) -> Result<(), String> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const SCRIPT: &str = "Wait-Process -Id ($env:TIDY_IDS -split ',') -ErrorAction SilentlyContinue; \
         foreach ($i in 1..20) { \
             Remove-Item -LiteralPath $env:TIDY_FILE -Force -ErrorAction SilentlyContinue; \
             if (-not (Test-Path -LiteralPath $env:TIDY_FILE)) { break }; \
             Start-Sleep -Milliseconds 250 }; \
-        try { [IO.Directory]::Delete($env:TIDY_FOLDER) } catch { }";
+        foreach ($i in 1..20) { \
+            try { [IO.Directory]::Delete($env:TIDY_FOLDER, $env:TIDY_ALL -eq '1'); break } catch { }; \
+            if ($env:TIDY_ALL -ne '1' -or -not (Test-Path -LiteralPath $env:TIDY_FOLDER)) { break }; \
+            Start-Sleep -Milliseconds 250 }";
     let system = self::folder(Folder::System)?;
     let ids: Vec<String> = processes.iter().map(u32::to_string).collect();
     Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
@@ -214,6 +242,7 @@ pub fn delete_after(processes: &[u32], file: &Path, folder: &Path) -> Result<(),
         .env("TIDY_IDS", ids.join(","))
         .env("TIDY_FILE", file)
         .env("TIDY_FOLDER", folder)
+        .env("TIDY_ALL", if all { "1" } else { "0" })
         // Not in the folder that is to go.
         .current_dir(&system)
         .creation_flags(CREATE_NO_WINDOW)
@@ -228,8 +257,8 @@ mod tests {
 
     #[test]
     fn arguments_are_quoted() {
-        let args = ["/ALLUSERS", r"/DIR=C:\Program Files\X\", r"/DIR=C:\X\"].map(String::from);
-        assert_eq!(command_line(&args), r#"/ALLUSERS "/DIR=C:\Program Files\X" /DIR=C:\X\"#);
+        let args = ["--everyone", r"--folder=C:\Program Files\X\", r"--folder=C:\X\"].map(String::from);
+        assert_eq!(command_line(&args), r#"--everyone "--folder=C:\Program Files\X" --folder=C:\X\"#);
     }
 
     #[test]

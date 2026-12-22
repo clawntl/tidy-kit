@@ -13,6 +13,11 @@ files = ["CHANGELOG.md", "extra"]
 id = "TidySample"
 icon = "packaging/sample.ico"
 running = ["TidySample.Running"]
+# The program can be called from a command line.
+path = true
+# What the uninstaller deletes besides the installed files.
+folders = ["TidySample"]
+registry = ['Software\TidySample']
 # Only if the app had an Inno Setup installer before: its AppId.
 inno = "{3B5A0C52-4C0B-4B6E-9A55-6E0B7C1D2F10}"
 

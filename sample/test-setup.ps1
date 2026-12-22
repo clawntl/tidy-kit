@@ -29,14 +29,14 @@ function Wait-Until($what, [scriptblock] $test) {
 
 foreach ($all in $false, $true) {
     $root = if ($all) { 'HKLM:' } else { 'HKCU:' }
-    $who = if ($all) { '/ALLUSERS' } else { '/CURRENTUSER' }
+    $who = if ($all) { '--everyone' } else { '--me' }
     $folder = if ($all) { "$env:ProgramFiles\Tidy Sample" } else { "$env:LOCALAPPDATA\Programs\Tidy Sample" }
     $menu = [Environment]::GetFolderPath($(if ($all) { 'CommonPrograms' } else { 'Programs' }))
     $program = "$folder\tidy-sample.exe"
     Write-Host "--- $who"
     Remove-Item $env:TIDY_SAMPLE_LOG -ErrorAction SilentlyContinue
 
-    Invoke-Setup $Setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $who /LOG=$env:RUNNER_TEMP\setup.log"
+    Invoke-Setup $Setup "--silent $who --log=$env:RUNNER_TEMP\setup.log"
     Assert 'the program is there' (Test-Path $program)
     Assert 'its files too' (Test-Path "$folder\extra\note.txt")
     if (-not $all) { Wait-Until 'it was started' { Test-Path $env:TIDY_SAMPLE_LOG } }
@@ -57,7 +57,7 @@ foreach ($all in $false, $true) {
 
     # The app is running, and closes a little later.
     $running = [Threading.Mutex]::new($false, 'TidySample.Running')
-    $second = Start-Process $Setup '/VERYSILENT /NOSTART' -PassThru
+    $second = Start-Process $Setup '--silent --no-start' -PassThru
     Start-Sleep 2
     Assert 'the installer waits for the app' (-not $second.HasExited)
     $running.Dispose()
@@ -66,17 +66,35 @@ foreach ($all in $false, $true) {
     Assert 'the new one is there' (Test-Path "$root\$list\TidySample")
     Assert 'the old uninstaller is gone' (-not (Test-Path "$folder\unins000.exe"))
 
+    $target = if ($all) { 'Machine' } else { 'User' }
+    function In-Path { [Environment]::GetEnvironmentVariable('Path', $target) -split ';' -contains $folder }
+    Assert 'its folder is in PATH' (In-Path)
+    $before = [Environment]::GetEnvironmentVariable('Path', $target)
+
+    # What the app and its user leave behind.
     Set-Content "$folder\mine.txt" 'mine'
-    Invoke-Setup "$folder\uninstall.exe" '/VERYSILENT'
-    Assert 'the program is gone' (-not (Test-Path $program))
+    foreach ($base in $env:APPDATA, $env:LOCALAPPDATA) {
+        New-Item "$base\TidySample\deep" -ItemType Directory | Out-Null
+        Set-Content "$base\TidySample\deep\settings.json" '{}'
+    }
+    New-Item 'HKCU:\Software\TidySample\Window' -Force | Out-Null
+    $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    if (-not (Test-Path $run)) { New-Item $run -Force | Out-Null }
+    Set-ItemProperty $run TidySample "`"$program`" --tray"
+    Set-ItemProperty $run Other 'C:\other.exe'
+
+    Invoke-Setup "$folder\uninstall.exe" '--nonsense --silent' 1
+    Assert 'an unknown option does nothing' (Test-Path $program)
+    Invoke-Setup "$folder\uninstall.exe" '--silent'
     Assert 'the entry is gone' (-not (Test-Path "$root\$list\TidySample"))
     Assert 'the shortcut is gone' (-not (Test-Path "$menu\Tidy Sample.lnk"))
-    Wait-Until 'the uninstaller is gone' { -not (Test-Path "$folder\uninstall.exe") }
-    Start-Sleep 1
-    Assert 'the user''s own file is still there' (Test-Path "$folder\mine.txt")
-    Remove-Item -Recurse $folder
-
-    Invoke-Setup $Setup "/VERYSILENT /NOSTART $who"
-    Invoke-Setup "$folder\uninstall.exe" '/VERYSILENT'
-    Wait-Until 'nothing is left' { -not (Test-Path $folder) }
+    Assert 'its folder is not in PATH' (-not (In-Path))
+    $after = [Environment]::GetEnvironmentVariable('Path', $target)
+    Assert 'the rest of PATH is' ("$after;$folder".TrimStart(';') -eq $before)
+    Assert 'the settings are gone' (-not (Test-Path "$env:APPDATA\TidySample") -and -not (Test-Path "$env:LOCALAPPDATA\TidySample"))
+    Assert 'the registry key is gone' (-not (Test-Path 'HKCU:\Software\TidySample'))
+    $values = (Get-Item $run).Property
+    Assert 'only its own start entry is gone' ($values -notcontains 'TidySample' -and $values -contains 'Other')
+    Remove-ItemProperty $run Other
+    Wait-Until 'the folder is gone, with everything in it' { -not (Test-Path $folder) }
 }

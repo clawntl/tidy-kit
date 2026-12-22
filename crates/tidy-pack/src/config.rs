@@ -56,6 +56,20 @@ pub struct Windows {
     /// `tidy-app`). The installer waits for them to close.
     #[serde(default)]
     pub running: Vec<String>,
+    /// Whether the app's folder goes into `PATH`, so that the program can be
+    /// called from a command line. The uninstaller takes it out again.
+    #[serde(default)]
+    pub path: bool,
+    /// The names of the app's own folders in `%APPDATA%` and `%LOCALAPPDATA%`:
+    /// what it calls `Folders::new` of `tidy-store` with. The uninstaller
+    /// deletes them with everything in them.
+    #[serde(default)]
+    pub folders: Vec<String>,
+    /// Registry keys that the app makes, such as `Software\\Can Bench`, in
+    /// `HKEY_CURRENT_USER` or `HKEY_LOCAL_MACHINE`. The uninstaller deletes
+    /// them with everything in them.
+    #[serde(default)]
+    pub registry: Vec<String>,
     /// The `AppId` of the Inno Setup installer that came before, if there was
     /// one: `{8D3C2B9E-...}`. Its installations are taken over.
     #[serde(default)]
@@ -108,6 +122,38 @@ fn plain(name: &str) -> bool {
     first && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// Whether the uninstaller may delete this folder of `%APPDATA%`: it is the
+/// app's, not one that others use too.
+fn own_folder(name: &str) -> bool {
+    const SHARED: [&str; 5] = ["microsoft", "packages", "programs", "temp", "tidy-setup"];
+    let mut parts = name.split(['/', '\\']);
+    let named = |p: &str| {
+        !p.is_empty()
+            && p.trim() == p
+            && !p.ends_with('.')
+            && !p.contains([':', '*', '?', '<', '>', '|', '"', '%'])
+    };
+    let first = parts.next().unwrap_or_default();
+    named(first) && !SHARED.contains(&first.to_ascii_lowercase().as_str()) && parts.all(named)
+}
+
+/// The same for a registry key.
+fn own_key(name: &str) -> bool {
+    let parts: Vec<String> = name.split('\\').map(str::to_ascii_lowercase).collect();
+    let shared = ["microsoft", "policies", "wow6432node", "registeredapplications", "clients"];
+    match parts.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["software", "classes", class] => {
+            class.len() > 1 && !["*", "clsid", "interface", "typelib"].contains(&class)
+        }
+        ["software", "classes", "clsid" | "interface" | "typelib", id] => id.starts_with('{'),
+        ["software", "classes", ..] => false,
+        ["software", vendor, ref rest @ ..] => {
+            !vendor.is_empty() && !shared.contains(&vendor) && rest.iter().all(|p| !p.is_empty())
+        }
+        _ => false,
+    }
+}
+
 impl Config {
     /// Reads `tidy.toml` in this folder.
     pub fn read(folder: &Path) -> Result<Self> {
@@ -128,6 +174,14 @@ impl Config {
         };
         if bad(&config.name) || config.windows.as_ref().is_some_and(|w| w.id.is_empty() || bad(&w.id)) {
             return Err(Error::file(&file, "name and id cannot have any of \\ / : * ? < > |"));
+        }
+        if let Some(w) = &config.windows {
+            if let Some(name) = w.folders.iter().find(|f| !own_folder(f)) {
+                return Err(Error::file(&file, format!("folders: {name} is not a folder of the app alone")));
+            }
+            if let Some(name) = w.registry.iter().find(|k| !own_key(k)) {
+                return Err(Error::file(&file, format!("registry: {name} is not a key of the app alone")));
+            }
         }
         Ok(config)
     }
@@ -159,5 +213,31 @@ impl Config {
             folder = if at == self.folder { None } else { at.parent() };
         }
         Err(Error::file(&file, "no version = \"...\" in it or above it"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_apps_own_things_are_deleted() {
+        for good in ["CanBench", "clawntl/Can Bench", r"clawntl\Can Bench"] {
+            assert!(own_folder(good), "{good}");
+        }
+        for bad in
+            ["", ".", "..", "../x", "a/../b", "/x", r"C:\x", "Microsoft/Windows", "temp", "%TEMP%", "a/"]
+        {
+            assert!(!own_folder(bad), "{bad}");
+        }
+        for good in [r"Software\Can Bench", r"SOFTWARE\clawntl\x", r"Software\Classes\CanBench.File"] {
+            assert!(own_key(good), "{good}");
+        }
+        for bad in
+            ["", "Software", r"Software\", r"Software\Microsoft\Windows", r"Software\Classes", "System\\x"]
+        {
+            assert!(!own_key(bad), "{bad}");
+        }
+        assert!(own_key(r"Software\Classes\CLSID\{1}") && !own_key(r"Software\Classes\CLSID"));
     }
 }
