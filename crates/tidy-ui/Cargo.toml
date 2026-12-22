@@ -1,0 +1,19 @@
+[package]
+name = "tidy-ui"
+description = "Controls for egui apps: settings pages, cards, switches, segments, lists"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+egui.workspace = true
+tidy-theme.workspace = true
+
+[dev-dependencies]
+eframe.workspace = true
+egui_kittest.workspace = true

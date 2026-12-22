@@ -1,0 +1,76 @@
+//! Controls for egui apps, drawn with a [`Theme`]: buttons, switches,
+//! segments, sliders, lists, and the parts of a settings page.
+//!
+//! ```no_run
+//! # fn page(ui: &mut egui::Ui, on: &mut bool, speed: &mut f32) {
+//! tidy_ui::heading(ui, "Motion", "How the model follows your hand");
+//! tidy_ui::card(ui, Some("Speed"), |ui| {
+//!     tidy_ui::row(ui, "Overall", "", |ui| tidy_ui::slider(ui, "Overall", speed, 0.1..=5.0));
+//!     tidy_ui::row(ui, "Reverse", "Push to pull", |ui| tidy_ui::switch(ui, "Reverse", on));
+//! });
+//! # }
+//! ```
+//!
+//! Call [`tidy_theme::install`] once at the start. Every control has a name
+//! for screen readers and tests, and works with the keyboard.
+//!
+//! An app that wants to be restyled by updating this crate leaves every colour,
+//! font and size to it, and takes `egui` from here ([`egui`]).
+//!
+//! The look follows SolidCraft's interface
+//! (<https://github.com/tangency-labs/solidcraft>, MIT OR Apache-2.0); the
+//! code here is its own.
+
+mod controls;
+mod list;
+mod page;
+
+pub use controls::{
+    Button, button, button_enabled, dropdown, search, segments, slider, switch, tabs, text_field,
+};
+pub use list::{Row, group, list, list_row};
+pub use page::{
+    badge, card, columns, error, footer, heading, heading_with, note, page, row, rule, sidebar, title,
+    warning,
+};
+pub use tidy_theme::{self as theme, Theme, size};
+
+pub use egui;
+
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{Color32, FontId, Rect, Response, Stroke, StrokeKind, Ui};
+
+/// Paints one line, cut off with "…" at the right end of `rect`. Gives its
+/// width.
+fn paint_line(ui: &Ui, rect: Rect, text: &str, font: FontId, ink: Color32) -> f32 {
+    let mut job = LayoutJob::simple_singleline(text.into(), font, ink);
+    job.wrap = TextWrapping::truncate_at_width(rect.width().max(0.0));
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let size = galley.size();
+    let at = egui::pos2(rect.left(), rect.center().y - size.y / 2.0);
+    ui.painter().galley(at, galley, ink);
+    size.x
+}
+
+fn width_of(ui: &Ui, text: &str, font: FontId) -> f32 {
+    ui.fonts_mut(|f| f.layout_no_wrap(text.into(), font, Color32::WHITE)).size().x
+}
+
+/// The ring around what has the keyboard.
+fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
+    if response.has_focus() {
+        let stroke = Stroke::new(2.0, Theme::of(ui.ctx()).accent);
+        ui.painter().rect_stroke(rect.expand(2.0), radius + 2.0, stroke, StrokeKind::Outside);
+    }
+}
+
+fn hand(ui: &Ui, response: &Response) {
+    if response.hovered() && ui.is_enabled() {
+        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+}
+
+/// Fades what belongs to a control that is off.
+fn faded(ui: &Ui, colour: Color32) -> Color32 {
+    if ui.is_enabled() { colour } else { colour.gamma_multiply(0.45) }
+}
