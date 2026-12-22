@@ -79,8 +79,8 @@ pub struct Windows {
     #[serde(default)]
     pub all_users: bool,
     /// Programs that cannot be there at the same time, by the start of their
-    /// names in Windows' list of apps. The installer asks the user to remove
-    /// them first.
+    /// names in Windows' list of apps, the main one first: the installer names
+    /// that. It asks the user to remove them first.
     #[serde(default)]
     pub conflicts: Vec<String>,
     /// A program of the package that removes the `conflicts`, if the user

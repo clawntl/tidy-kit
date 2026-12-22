@@ -93,19 +93,21 @@ impl Registry {
         }
     }
 
-    /// The name of a program in Windows' list that starts with one of these.
+    /// The name of a program in Windows' list that starts with one of these. If
+    /// there are several, the one for the first of these.
     pub fn conflict(names: &[String]) -> Option<String> {
         let lists = [
             (LOCAL_MACHINE, format!(r"{VERSION}\Uninstall")),
             (LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall".into()),
             (CURRENT_USER, format!(r"{VERSION}\Uninstall")),
         ];
-        lists.iter().find_map(|(root, list)| {
-            let list = root.open(list).ok()?;
-            let mut there =
-                list.keys().ok()?.filter_map(|k| list.open(k).ok()?.get_string("DisplayName").ok());
-            there.find(|there| names.iter().any(|name| there.starts_with(name.as_str())))
-        })
+        let mut there = Vec::new();
+        for (root, list) in lists {
+            let Ok(list) = root.open(list) else { continue };
+            let keys = list.keys().into_iter().flatten();
+            there.extend(keys.filter_map(|k| list.open(k).ok()?.get_string("DisplayName").ok()));
+        }
+        first_named(names, &there).cloned()
     }
 
     /// Deletes the app's own keys, and what starts a program in `folder`.
@@ -145,6 +147,10 @@ impl Registry {
 /// With the right to change it.
 fn open(root: &Key, path: &str) -> windows_registry::Result<Key> {
     root.options().read().write().open(path)
+}
+
+fn first_named<'a>(names: &[String], there: &'a [String]) -> Option<&'a String> {
+    names.iter().find_map(|name| there.iter().find(|t| t.starts_with(name.as_str())))
 }
 
 /// Whether a key may go when it is empty: not those that Windows has made.
@@ -283,6 +289,14 @@ mod tests {
         assert!(!is_in(r"other.exe C:\Programs\App\file", folder));
         assert!(is_person("S-1-5-21-1-2-3-1001") && !is_person("S-1-5-18"));
         assert!(!is_person("S-1-5-21-1-2-3-1001_Classes"));
+    }
+
+    #[test]
+    fn the_main_program_is_named() {
+        let texts = |t: &[&str]| -> Vec<String> { t.iter().map(|t| t.to_string()).collect() };
+        let there = texts(&["Other Plug-in", "Some App", "Other 10"]);
+        assert_eq!(first_named(&texts(&["Other 1", "Other"]), &there), Some(&there[2]));
+        assert_eq!(first_named(&texts(&["App"]), &there), None);
     }
 
     #[test]
