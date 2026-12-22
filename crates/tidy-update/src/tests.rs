@@ -388,3 +388,15 @@ fn a_mac_app_is_replaced() {
     let kind = Kind::of(&app.join("Contents/MacOS/tool"));
     assert_eq!(kind, Kind::MacApp(app));
 }
+
+/// Reads the list only: `cargo test -p tidy-update -- --ignored`.
+#[test]
+#[ignore = "asks GitHub"]
+fn a_real_repository() {
+    let app = App::new("clawntl/can-bench", "can-bench", "0.3.0");
+    let mut u = Updater::at(app, "can-bench".into(), Kind::Portable);
+    u.check(|| ());
+    assert_eq!(wait(&mut u), Progress::Idle);
+    let r = u.available(false).unwrap();
+    assert!(u.asset(r).unwrap().sha256.is_some());
+}

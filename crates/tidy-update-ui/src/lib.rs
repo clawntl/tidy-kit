@@ -122,9 +122,12 @@ impl Updates {
                 tidy_ui::switch(ui, name, &mut options.automatic)
             });
             tidy_ui::rule(ui);
-            tidy_ui::row(ui, "Release channel", "Preview has new features earlier, and more faults", |ui| {
-                tidy_ui::segments(ui, &mut options.preview, &[(false, "Stable"), (true, "Preview")])
-            });
+            tidy_ui::row(
+                ui,
+                "Release channel",
+                "Preview has new features earlier, and may be less stable",
+                |ui| tidy_ui::segments(ui, &mut options.preview, &[(false, "Stable"), (true, "Preview")]),
+            );
             tidy_ui::rule(ui);
             tidy_ui::row(ui, "Version", "Install a certain version, also an older one", |ui| {
                 self.versions(ui, &progress);
