@@ -3,7 +3,7 @@
 use egui::{Frame, InnerResponse, Margin, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use tidy_theme::{Theme, regular, semibold, size};
 
-use crate::{Icon, faded, focus_ring, hand, icon, paint_line, plate};
+use crate::{Icon, faded, focus_ring, hand, icon, paint_line, plate, width_of};
 
 /// Where the second column starts.
 const DETAIL: f32 = 66.0;
@@ -17,6 +17,8 @@ pub struct Row<'a> {
     pub icon: Option<Icon>,
     /// What it is set to, in a second column.
     pub detail: &'a str,
+    /// A word at the right end, less important.
+    pub note: &'a str,
     /// It is the chosen one.
     pub selected: bool,
     /// Marks it with a dot: the user changed it.
@@ -38,6 +40,13 @@ pub fn list_row(ui: &mut Ui, row: Row) -> Response {
     if row.changed {
         ui.painter().circle_filled(pos2(end - 3.0, rect.center().y), 3.0, t.accent);
         end -= 12.0;
+    }
+    if !row.note.is_empty() {
+        let font = regular(size::SMALL);
+        let width = width_of(ui, row.note, font.clone());
+        let place = Rect::from_x_y_ranges(end - width..=end + 1.0, rect.y_range());
+        paint_line(ui, place, row.note, font, faded(ui, t.dim));
+        end -= width + 8.0;
     }
     let mut left = rect.left() + 10.0;
     if let Some(icon) = row.icon {

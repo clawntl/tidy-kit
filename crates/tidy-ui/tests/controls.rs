@@ -157,3 +157,31 @@ fn a_dropdown_has_a_name_and_chooses() {
     w.run();
     assert_eq!(*w.state(), 2);
 }
+
+#[test]
+fn a_dialog_waits_and_closes() {
+    let mut w = window((false, 0), |ui, s: &mut (bool, i32)| {
+        if tidy_ui::icon_button(ui, Glyph::Plus, "Add", tidy_ui::Button::Normal).clicked() {
+            s.0 = true;
+        }
+        let chosen = tidy_ui::dialog(ui, "Which one", 300.0, &mut s.0, |ui| {
+            tidy_ui::progress(ui, "Reading", 0.5);
+            tidy_ui::list_row(ui, Row { name: "This", note: "New", ..Row::default() }).clicked()
+        });
+        if chosen == Some(true) {
+            *s = (false, s.1 + 1);
+        }
+    });
+    w.run();
+    assert!(w.query_by_label("This").is_none());
+    w.get_by_label("Add").click();
+    w.run();
+    w.get_by_label("This").click();
+    w.run();
+    assert_eq!(*w.state(), (false, 1));
+    w.get_by_label("Add").click();
+    w.run();
+    w.key_press(egui::Key::Escape);
+    w.run();
+    assert_eq!(*w.state(), (false, 1));
+}

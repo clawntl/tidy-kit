@@ -21,10 +21,36 @@ pub enum Button {
 
 /// A button as wide as its text.
 pub fn button(ui: &mut Ui, text: &str, kind: Button) -> Response {
+    let width = button_width(ui, None, text, kind);
+    any_button(ui, None, text, kind, width)
+}
+
+/// A [`button`] with a picture before its text.
+pub fn icon_button(ui: &mut Ui, icon: impl Into<Icon>, text: &str, kind: Button) -> Response {
+    let icon = Some(icon.into());
+    let width = button_width(ui, icon, text, kind);
+    any_button(ui, icon, text, kind, width)
+}
+
+/// An [`icon_button`] as wide as there is room, such as below a list.
+pub fn wide_button(ui: &mut Ui, icon: impl Into<Icon>, text: &str, kind: Button) -> Response {
+    let width = ui.available_width();
+    any_button(ui, Some(icon.into()), text, kind, width)
+}
+
+fn button_font(kind: Button) -> egui::FontId {
+    if kind == Button::Primary { semibold(size::BODY) } else { regular(size::BODY) }
+}
+
+fn button_width(ui: &Ui, icon: Option<Icon>, text: &str, kind: Button) -> f32 {
+    let icon = icon.map_or(0.0, |_| icon::SIDE + 8.0);
+    width_of(ui, text, button_font(kind)) + icon + 28.0
+}
+
+fn any_button(ui: &mut Ui, icon: Option<Icon>, text: &str, kind: Button, width: f32) -> Response {
     let t = Theme::of(ui.ctx());
-    let font = if kind == Button::Primary { semibold(size::BODY) } else { regular(size::BODY) };
-    let text_width = width_of(ui, text, font.clone());
-    let (rect, response) = ui.allocate_exact_size(vec2(text_width + 28.0, size::CONTROL), Sense::click());
+    let content = button_width(ui, icon, text, kind) - 28.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, size::CONTROL), Sense::click());
     let pressed = response.is_pointer_button_down_on();
     let on = response.hovered() && ui.is_enabled();
     let (fill, ink) = match kind {
@@ -42,9 +68,14 @@ pub fn button(ui: &mut Ui, text: &str, kind: Button) -> Response {
         plate(ui, rect, size::RADIUS, fill);
     }
     let down = if pressed { 0.5 } else { 0.0 };
-    let inner =
-        Rect::from_center_size(rect.center() + vec2(0.0, down), vec2(text_width + 1.0, rect.height()));
-    paint_line(ui, inner, text, font, faded(ui, ink));
+    let mut inner =
+        Rect::from_center_size(rect.center() + vec2(0.0, down), vec2(content + 1.0, rect.height()));
+    if let Some(icon) = icon {
+        let place = inner.with_max_x(inner.left() + icon::SIDE);
+        icon::paint(ui, place, icon, faded(ui, ink));
+        inner.min.x = place.right() + 8.0;
+    }
+    paint_line(ui, inner, text, button_font(kind), faded(ui, ink));
     focus_ring(ui, &response, rect, f32::from(size::RADIUS));
     hand(ui, &response);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), text));

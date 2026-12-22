@@ -12,6 +12,7 @@ struct Gallery {
     text: String,
     search: String,
     unit: &'static str,
+    asking: bool,
 }
 
 impl eframe::App for Gallery {
@@ -96,7 +97,18 @@ impl eframe::App for Gallery {
                 tidy_ui::button(ui, "Quiet", Button::Quiet);
                 tidy_ui::button_enabled(ui, false, "Off", Button::Normal);
                 tidy_ui::badge(ui, "Changed");
+                if tidy_ui::icon_button(ui, Glyph::Plus, "Dialog", Button::Normal).clicked() {
+                    self.asking = true;
+                }
             });
+            tidy_ui::progress(ui, "Progress", self.speed / 5.0);
+            let done = tidy_ui::dialog(ui, "Add something", 360.0, &mut self.asking, |ui| {
+                tidy_ui::note(ui, "It waits for an answer.");
+                tidy_ui::button(ui, "Add", Button::Primary).clicked()
+            });
+            if done == Some(true) {
+                self.asking = false;
+            }
         });
     }
 }
@@ -116,6 +128,7 @@ fn main() -> eframe::Result {
                 text: String::new(),
                 search: String::new(),
                 unit: "mm",
+                asking: false,
             }))
         }),
     )

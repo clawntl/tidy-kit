@@ -39,6 +39,14 @@ pub enum Glyph {
     None,
     /// Back to how it was.
     Reset,
+    /// The settings of the app itself.
+    Gear,
+    /// Another one.
+    Plus,
+    /// Files.
+    Folder,
+    /// Something to download.
+    Download,
 }
 
 impl From<Glyph> for Icon {
@@ -126,6 +134,38 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: Icon, ink: Color32) {
             });
             p.line(arc.collect(), line);
             lines(&[(3.6, 1.6), (3.8, 5.2), (7.4, 4.8)]);
+        }
+        Glyph::Gear => {
+            // Eight teeth, each a quarter turn of 32 steps out and in.
+            let edge = (0..=32).map(|i| {
+                let turn = std::f32::consts::TAU * (i as f32 - 0.5) / 32.0;
+                let radius = if i % 4 < 2 { 6.9 } else { 5.1 };
+                at(8.0, 8.0) + egui::Vec2::angled(turn) * radius
+            });
+            p.line(edge.collect(), line);
+            p.circle_stroke(at(8.0, 8.0), 2.2, line);
+        }
+        Glyph::Plus => {
+            lines(&[(8.0, 2.8), (8.0, 13.2)]);
+            lines(&[(2.8, 8.0), (13.2, 8.0)]);
+        }
+        Glyph::Folder => {
+            let edge = [
+                (1.5, 13.0),
+                (1.5, 3.0),
+                (6.2, 3.0),
+                (7.8, 5.0),
+                (14.5, 5.0),
+                (14.5, 13.0),
+                (1.5, 13.0),
+                (1.5, 3.0),
+            ];
+            lines(&edge);
+        }
+        Glyph::Download => {
+            lines(&[(8.0, 1.8), (8.0, 10.2)]);
+            lines(&[(4.6, 7.0), (8.0, 10.4), (11.4, 7.0)]);
+            lines(&[(2.0, 10.8), (2.0, 13.8), (14.0, 13.8), (14.0, 10.8)]);
         }
     }
 }

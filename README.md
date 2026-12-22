@@ -1,9 +1,11 @@
 # tidy-ui
 
-Theme and controls for [egui](https://github.com/emilk/egui) apps, for egui 0.38.
+Theme and controls for [egui](https://github.com/emilk/egui) apps, for egui 0.38, and an updater for any app with GitHub releases.
 
 - **`tidy-theme`**: colours (light and dark), sizes and fonts.
-- **`tidy-ui`**: buttons, switches, segments, tabs, sliders, dropdowns, search fields, lists, icons, and the parts of a settings page (sidebar, heading, card, row, stage, columns, footer).
+- **`tidy-ui`**: buttons, switches, segments, tabs, sliders, dropdowns, search fields, lists, icons, and the parts of a settings page (sidebar, heading, card, row, stage, columns, dialog, footer).
+- **`tidy-update`**: finds, checks and installs new versions from GitHub releases, on Windows, Linux and macOS. No user interface, no egui.
+- **`tidy-update-ui`**: the page for it: update button, progress, release notes, stable or preview, and a list of all versions.
 
 ## The look
 
@@ -33,6 +35,41 @@ tidy_ui::card(ui, Some("Speed"), |ui| {
 ```
 
 `cargo run --example gallery` shows every control.
+
+## Update your apps
+
+```toml
+tidy-update-ui = { git = "https://github.com/clawntl/tidy-ui" } # or tidy-update alone
+```
+
+```rust
+let app = App::new("clawntl/can-bench", "can-bench", env!("CARGO_PKG_VERSION"));
+let mut updates = Updates::new("CAN Bench", app); // when the app starts
+updates.poll(ctx, &options);                      // once per frame
+let asked = updates.page(ui, &mut options);       // in its page
+```
+
+If `page` returns `Asked::Restart`, close the window and call `updates.restart()` after `eframe::run_native`; if it returns `Asked::Close`, only close it.
+
+How an update is installed depends on how the app was installed, which is found out by itself:
+
+| Installed with | File in the release | What happens |
+|---|---|---|
+| Inno Setup (`unins000.exe` next to the program) | `*setup*.exe` | runs silently; the setup has to start the app again (`[Run]` without `skipifsilent`) |
+| MSI (in the Program Files) | `*.msi` | `msiexec /i … /passive`; does not start the app again by itself |
+| Arch, CachyOS | `*.pkg.tar.zst` | `pkexec pacman -U` |
+| Debian, Ubuntu | `*.deb` | `pkexec apt-get install` |
+| Fedora, openSUSE | `*.rpm` | `pkexec dnf install`, `zypper` or `rpm` |
+| AppImage | `*.AppImage` | the file is replaced |
+| macOS app | `*.zip` or `*.dmg` | the `.app` is replaced |
+| none of these | `.zip`, `.tar.gz`, or the program itself | the program, and `App::files` next to it, are replaced |
+| Flatpak, Snap, Nix, Homebrew, Scoop | | only the release's page is opened |
+
+What releases need:
+
+- A tag that is a version: `v1.2.0`. For a preview, mark the release as a pre-release on GitHub, or use a tag like `v1.3.0-beta.1` or `v1.3.0-nightly.20261222`. Releases with other tags are never offered, but can be chosen from the list.
+- File names that say the system and the processor, such as `can-bench-0.3.9-windows-x64.zip`. The words of Rust's target names work as well.
+- A public repository. GitHub's checksum of each file is compared; a `SHA256SUMS` file is used for files that have none.
 
 ## Restyle your apps
 

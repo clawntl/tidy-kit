@@ -181,6 +181,51 @@ pub fn stage(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card:
     ui.advance_cursor_after_rect(area);
 }
 
+/// Something to finish first, in the middle of the window. The rest of the
+/// window is dimmed and waits; Esc and a click outside close it.
+pub fn dialog<R>(
+    ui: &Ui,
+    title: &str,
+    width: f32,
+    open: &mut bool,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    if !*open {
+        return None;
+    }
+    let t = Theme::of(ui.ctx());
+    // Text over text: less shows through than of a card.
+    let frame = Theme { see_through: 0.4 * t.see_through, ..t }.glass_frame().inner_margin(Margin::same(18));
+    let shown = egui::Modal::new(egui::Id::unique(("tidy-dialog", title)))
+        .frame(frame)
+        .backdrop_color(t.shadow.gamma_multiply(0.6))
+        .show(ui.ctx(), |ui| {
+            ui.set_width(width);
+            self::title(ui, title);
+            ui.add_space(2.0);
+            add(ui)
+        });
+    if shown.should_close() {
+        *open = false;
+    }
+    Some(shown.inner)
+}
+
+/// How much of something is done, from 0 to 1. As wide as there is room.
+pub fn progress(ui: &mut Ui, name: &str, done: f32) {
+    let t = Theme::of(ui.ctx());
+    let done = done.clamp(0.0, 1.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    ui.painter().rect_filled(rect, 3.0, t.groove);
+    let filled = rect.with_max_x(rect.left() + (rect.width() * done).max(6.0));
+    ui.painter().rect_filled(filled, 3.0, t.primary);
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::ProgressIndicator, true, name);
+        info.value = Some(f64::from(done));
+        info
+    });
+}
+
 /// A thin line between rows.
 pub fn rule(ui: &mut Ui) {
     let t = Theme::of(ui.ctx());

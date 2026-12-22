@@ -26,14 +26,14 @@ mod list;
 mod page;
 
 pub use controls::{
-    Button, Choice, button, button_enabled, dropdown, picker, search, segments, slider, switch, tabs,
-    text_field,
+    Button, Choice, button, button_enabled, dropdown, icon_button, picker, search, segments, slider, switch,
+    tabs, text_field, wide_button,
 };
 pub use icon::{Glyph, Icon};
 pub use list::{Row, group, list, list_row};
 pub use page::{
-    badge, card, columns, error, field, footer, groove, heading, heading_with, note, page, picture_field,
-    row, rule, sidebar, stage, title, warning,
+    badge, card, columns, dialog, error, field, footer, groove, heading, heading_with, note, page,
+    picture_field, progress, row, rule, sidebar, stage, title, warning,
 };
 pub use tidy_theme::{self as theme, Theme, size};
 
