@@ -1,4 +1,4 @@
-# CLAUDE.md: working on tidy-ui
+# CLAUDE.md: working on tidy-kit
 
 The kit behind the author's desktop apps: how they look, and how they update themselves. Apps take it from git, so **what is pushed to `main` is what they get** with their next `cargo update`.
 

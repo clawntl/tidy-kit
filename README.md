@@ -1,4 +1,4 @@
-# tidy-ui
+# tidy-kit
 
 Theme and controls for [egui](https://github.com/emilk/egui) apps, for egui 0.38, and an updater for any app with GitHub releases.
 
@@ -21,7 +21,7 @@ Theme and controls for [egui](https://github.com/emilk/egui) apps, for egui 0.38
 ```toml
 [dependencies]
 eframe = "0.38.1"
-tidy-ui = { git = "https://github.com/clawntl/tidy-ui" }
+tidy-ui = { git = "https://github.com/clawntl/tidy-kit" }
 ```
 
 ```rust
@@ -39,7 +39,7 @@ tidy_ui::card(ui, Some("Speed"), |ui| {
 ## Update your apps
 
 ```toml
-tidy-update-ui = { git = "https://github.com/clawntl/tidy-ui" } # or tidy-update alone
+tidy-update-ui = { git = "https://github.com/clawntl/tidy-kit" } # or tidy-update alone
 ```
 
 ```rust
@@ -81,9 +81,9 @@ An app that leaves colours, fonts and sizes to this kit needs no changes when th
 `Cargo.lock` keeps each app on the version it was built with until then. To try a change in an app before pushing it, add this to the app's `Cargo.toml` for the time being:
 
 ```toml
-[patch."https://github.com/clawntl/tidy-ui"]
-tidy-ui = { path = "../tidy-ui/crates/tidy-ui" }
-tidy-theme = { path = "../tidy-ui/crates/tidy-theme" }
+[patch."https://github.com/clawntl/tidy-kit"]
+tidy-ui = { path = "../tidy-kit/crates/tidy-ui" }
+tidy-theme = { path = "../tidy-kit/crates/tidy-theme" }
 ```
 
 For one app with its own colours, use `theme::install_with`:
