@@ -2,17 +2,17 @@
 
 use std::ops::RangeInclusive;
 
-use egui::{CornerRadius, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use egui::{Popup, PopupCloseBehavior, Rect, Response, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use tidy_theme::{Theme, regular, semibold, size};
 
-use crate::{faded, focus_ring, hand, paint_line, width_of};
+use crate::{Icon, Row, faded, focus_ring, hand, icon, list_row, paint_line, plate, width_of};
 
 /// How much a button stands out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Button {
     /// The one thing to do here.
     Primary,
-    /// Outlined.
+    /// Raised.
     #[default]
     Normal,
     /// Text only, until the pointer is on it.
@@ -24,23 +24,26 @@ pub fn button(ui: &mut Ui, text: &str, kind: Button) -> Response {
     let t = Theme::of(ui.ctx());
     let font = if kind == Button::Primary { semibold(size::BODY) } else { regular(size::BODY) };
     let text_width = width_of(ui, text, font.clone());
-    let (rect, response) = ui.allocate_exact_size(vec2(text_width + 24.0, size::CONTROL), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(text_width + 28.0, size::CONTROL), Sense::click());
     let pressed = response.is_pointer_button_down_on();
     let on = response.hovered() && ui.is_enabled();
-    let (fill, border, ink) = match kind {
-        Button::Primary if pressed => (t.accent.gamma_multiply(0.8), Stroke::NONE, t.on_accent),
-        Button::Primary if on => (t.accent.gamma_multiply(0.9), Stroke::NONE, t.on_accent),
-        Button::Primary => (t.accent, Stroke::NONE, t.on_accent),
-        Button::Normal if pressed => (t.selected, t.outline(), t.selected_text),
-        Button::Normal if on => (t.hover, t.outline(), t.text),
-        Button::Normal => (t.control, t.outline(), t.text),
-        Button::Quiet if pressed => (t.selected, Stroke::NONE, t.selected_text),
-        Button::Quiet if on => (t.hover, Stroke::NONE, t.text),
-        Button::Quiet => (egui::Color32::TRANSPARENT, Stroke::NONE, t.dim),
+    let (fill, ink) = match kind {
+        Button::Primary if on => (t.primary_hover, t.on_primary),
+        Button::Primary => (t.primary, t.on_primary),
+        Button::Normal if on => (t.hover, t.text),
+        Button::Normal => (t.control, t.text),
+        Button::Quiet if on => (t.control.gamma_multiply(0.5), t.text),
+        Button::Quiet => (egui::Color32::TRANSPARENT, t.dim),
     };
-    let border = Stroke::new(border.width, faded(ui, border.color));
-    ui.painter().rect(rect, size::RADIUS, faded(ui, fill), border, StrokeKind::Inside);
-    let inner = Rect::from_center_size(rect.center(), vec2(text_width + 1.0, rect.height()));
+    // Pressed in, it has no shadow.
+    if kind == Button::Quiet || pressed {
+        ui.painter().rect_filled(rect, size::RADIUS, faded(ui, fill));
+    } else {
+        plate(ui, rect, size::RADIUS, fill);
+    }
+    let down = if pressed { 0.5 } else { 0.0 };
+    let inner =
+        Rect::from_center_size(rect.center() + vec2(0.0, down), vec2(text_width + 1.0, rect.height()));
     paint_line(ui, inner, text, font, faded(ui, ink));
     focus_ring(ui, &response, rect, f32::from(size::RADIUS));
     hand(ui, &response);
@@ -53,74 +56,86 @@ pub fn button_enabled(ui: &mut Ui, enabled: bool, text: &str, kind: Button) -> R
     ui.add_enabled_ui(enabled, |ui| button(ui, text, kind)).inner
 }
 
+/// The round handle of a slider or a switch.
+fn handle(ui: &Ui, at: egui::Pos2, radius: f32) {
+    let t = Theme::of(ui.ctx());
+    let around = Rect::from_center_size(at, vec2(2.0 * radius, 2.0 * radius));
+    if ui.is_enabled() {
+        ui.painter().add(t.plate_shadow().as_shape(around, radius));
+    }
+    // Solid also when off, or the track shows through.
+    let fill = if ui.is_enabled() { t.handle } else { t.handle.lerp_to_gamma(t.background, 0.55) };
+    ui.painter().circle_filled(at, radius, fill);
+}
+
 /// An on/off switch. `name` is for screen readers.
 pub fn switch(ui: &mut Ui, name: &str, on: &mut bool) -> Response {
     let t = Theme::of(ui.ctx());
-    let (rect, mut response) = ui.allocate_exact_size(vec2(32.0, 18.0), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
     }
-    let fill = match *on {
-        true => t.accent,
-        false if response.hovered() => t.dim,
-        false => t.control_border,
-    };
     let radius = rect.height() / 2.0;
-    ui.painter().rect_filled(rect, radius, faded(ui, fill));
     let way = ui.animate_bool(response.id, *on);
+    let fill = t.groove.lerp_to_gamma(t.primary, way);
+    ui.painter().rect_filled(rect, radius, faded(ui, fill));
     let x = egui::lerp(rect.left() + radius..=rect.right() - radius, way);
-    let knob = if *on { t.on_accent } else { t.text };
-    ui.painter().circle_filled(pos2(x, rect.center().y), radius - 2.0, faded(ui, knob));
+    handle(ui, pos2(x, rect.center().y), radius - 3.0);
     focus_ring(ui, &response, rect, radius);
     hand(ui, &response);
     response.widget_info(|| WidgetInfo::selected(Role::CheckBox, ui.is_enabled(), *on, name));
     response
 }
 
-/// A choice of a few, side by side in one outline. True if it changed.
+/// A choice of a few, side by side in one groove. True if it changed.
 pub fn segments<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
     let t = Theme::of(ui.ctx());
-    // As wide as the semibold text, so that nothing moves when it changes.
-    let widths: Vec<f32> = options.iter().map(|o| width_of(ui, o.1, semibold(size::BODY)) + 28.0).collect();
+    const EDGE: f32 = 3.0;
+    let font = regular(size::BODY);
+    let widths: Vec<f32> = options.iter().map(|o| width_of(ui, o.1, font.clone()) + 28.0).collect();
     let total = widths.iter().sum::<f32>();
-    let shrink = (ui.available_width() / total).min(1.0);
-    let (rect, whole) = ui.allocate_exact_size(vec2(total * shrink, size::CONTROL), Sense::hover());
-    ui.painter().rect_filled(rect, size::RADIUS, faded(ui, t.control));
+    let shrink = ((ui.available_width() - 2.0 * EDGE) / total).min(1.0);
+    let (rect, whole) =
+        ui.allocate_exact_size(vec2(total * shrink + 2.0 * EDGE, size::CONTROL + 2.0), Sense::hover());
+    ui.painter().rect_filled(rect, size::GROOVE_RADIUS, faded(ui, t.groove));
+    let mut parts = Vec::new();
     let mut changed = false;
-    let mut x = rect.left();
+    let mut x = rect.left() + EDGE;
     for (i, ((option, text), width)) in options.iter().zip(widths).enumerate() {
-        let part = Rect::from_min_size(pos2(x, rect.top()), vec2(width * shrink, rect.height()));
+        let part = Rect::from_x_y_ranges(x..=x + width * shrink, rect.top() + EDGE..=rect.bottom() - EDGE);
         x = part.right();
         let response = ui.interact(part, whole.id.with(i), Sense::click());
         if response.clicked() && *value != *option {
             *value = option.clone();
             changed = true;
         }
-        let on = *value == *option;
-        let (left, right) = (i == 0, i + 1 == options.len());
-        let corner = |outer: bool| if outer { size::RADIUS } else { 0 };
-        let corners =
-            CornerRadius { nw: corner(left), sw: corner(left), ne: corner(right), se: corner(right) };
-        if on {
-            ui.painter().rect_filled(part, corners, faded(ui, t.selected));
-        } else if response.hovered() && ui.is_enabled() {
-            ui.painter().rect_filled(part, corners, t.hover);
-        }
-        if i > 0 {
-            ui.painter().vline(part.left(), part.y_range(), t.outline());
-        }
-        let (font, ink) =
-            if on { (semibold(size::BODY), t.selected_text) } else { (regular(size::BODY), t.text) };
+        parts.push((part, response, *text));
+    }
+    let chosen = options.iter().position(|o| o.0 == *value);
+    if let Some(i) = chosen {
+        // Slides to its place.
+        let to = parts[i].0;
+        let from = ui.ctx().animate_value_with_time(whole.id.with("left"), to.left() - rect.left(), 0.1);
+        let width = ui.ctx().animate_value_with_time(whole.id.with("width"), to.width(), 0.1);
+        let left = rect.left() + from;
+        plate(ui, Rect::from_x_y_ranges(left..=left + width, to.y_range()), size::RADIUS, t.plate);
+    }
+    for (i, (part, response, text)) in parts.into_iter().enumerate() {
+        let on = chosen == Some(i);
+        let ink = match on {
+            true => t.accent,
+            false if response.hovered() => t.text,
+            false => t.dim,
+        };
         let room = part.width() - 8.0;
         let text_width = width_of(ui, text, font.clone()).min(room) + 1.0;
         let inner = Rect::from_center_size(part.center(), vec2(text_width, part.height()));
-        paint_line(ui, inner, text, font, faded(ui, ink));
+        paint_line(ui, inner, text, font.clone(), faded(ui, ink));
         focus_ring(ui, &response, part, f32::from(size::RADIUS));
         hand(ui, &response);
-        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), on, *text));
+        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), on, text));
     }
-    ui.painter().rect_stroke(rect, size::RADIUS, t.outline(), StrokeKind::Inside);
     changed
 }
 
@@ -145,8 +160,8 @@ pub fn slider(ui: &mut Ui, name: &str, value: &mut f32, range: RangeInclusive<f3
             ui.spacing_mut().item_spacing.x = 10.0;
             let (rect, mut response) =
                 ui.allocate_exact_size(vec2(180.0, size::CONTROL), Sense::click_and_drag());
-            const KNOB: f32 = 7.0;
-            let track = Rect::from_center_size(rect.center(), vec2(rect.width() - 2.0 * KNOB, 4.0));
+            const KNOB: f32 = 8.5;
+            let track = Rect::from_center_size(rect.center(), vec2(rect.width() - 2.0 * KNOB, 6.0));
             if response.double_clicked() {
                 *value = 1f32.clamp(*range.start(), *range.end());
             } else if let Some(p) =
@@ -166,11 +181,11 @@ pub fn slider(ui: &mut Ui, name: &str, value: &mut f32, range: RangeInclusive<f3
             *value = value.clamp(*range.start(), *range.end());
             let part = ((value.ln() - low) / (high - low)).clamp(0.0, 1.0);
             let at = pos2(egui::lerp(track.x_range(), part), track.center().y);
-            let done = Rect::from_min_max(track.min, pos2(at.x, track.bottom()));
-            ui.painter().rect_filled(track, 2.0, faded(ui, t.control_border));
-            ui.painter().rect_filled(done, 2.0, faded(ui, t.accent));
-            let knob = if response.hovered() || response.dragged() { t.hover } else { t.control };
-            ui.painter().circle(at, KNOB, knob, Stroke::new(2.0, faded(ui, t.accent)));
+            let long = track.expand2(vec2(KNOB, 0.0));
+            let done = Rect::from_min_max(long.min, pos2(at.x, long.bottom()));
+            ui.painter().rect_filled(long, 3.0, faded(ui, t.groove));
+            ui.painter().rect_filled(done, 3.0, faded(ui, t.accent));
+            handle(ui, at, if response.dragged() { KNOB + 1.0 } else { KNOB });
             if response.has_focus() {
                 ui.painter().circle_stroke(at, KNOB + 3.0, Stroke::new(2.0, t.accent));
             }
@@ -178,6 +193,11 @@ pub fn slider(ui: &mut Ui, name: &str, value: &mut f32, range: RangeInclusive<f3
             response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), f64::from(*value), name));
             let mut percent = *value * 100.0;
             let range = range.start() * 100.0..=range.end() * 100.0;
+            // A value, so sunk like the other fields.
+            let widgets = &mut ui.visuals_mut().widgets;
+            for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+                state.weak_bg_fill = t.groove;
+            }
             let number = egui::DragValue::new(&mut percent).range(range).max_decimals(0).suffix(" %");
             if ui.add_sized(vec2(60.0, size::CONTROL), number).changed() {
                 *value = percent / 100.0;
@@ -238,26 +258,108 @@ pub fn search(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Respons
     response
 }
 
+/// One line of a [`dropdown`].
+#[derive(Debug, Clone, Copy)]
+pub struct Choice<'a, T> {
+    /// What it stands for.
+    pub value: T,
+    /// Its name.
+    pub name: &'a str,
+    /// Its picture.
+    pub icon: Option<Icon>,
+}
+
+/// The closed field of a list that opens.
+fn opener(ui: &mut Ui, name: &str, shown: &str, icon: Option<Icon>, width: f32) -> Response {
+    let t = Theme::of(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, size::CONTROL), Sense::click());
+    ui.painter().rect_filled(rect, size::RADIUS, faded(ui, t.groove));
+    let mut left = rect.left() + 10.0;
+    let ink = faded(ui, t.text);
+    if let Some(icon) = icon {
+        icon::paint(ui, Rect::from_x_y_ranges(left..=left + icon::SIDE, rect.y_range()), icon, ink);
+        left += icon::SIDE + 8.0;
+    }
+    let text = Rect::from_x_y_ranges(left..=rect.right() - 26.0, rect.y_range());
+    paint_line(ui, text, shown, regular(size::BODY), ink);
+    let at = pos2(rect.right() - 14.0, rect.center().y);
+    let line = Stroke::new(1.6, faded(ui, if response.hovered() { t.text } else { t.dim }));
+    let arrow = vec![at + vec2(-4.0, -2.0), at + vec2(0.0, 2.0), at + vec2(4.0, -2.0)];
+    ui.painter().line(arrow, line);
+    focus_ring(ui, &response, rect, f32::from(size::RADIUS));
+    hand(ui, &response);
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::ComboBox, ui.is_enabled(), name);
+        info.current_text_value = Some(shown.into());
+        info
+    });
+    response
+}
+
+fn opened<R>(
+    ui: &Ui,
+    field: &Response,
+    close: PopupCloseBehavior,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    let t = Theme::of(ui.ctx());
+    // Text over text: less shows through than of a card.
+    let frame = Theme { see_through: 0.4 * t.see_through, ..t }
+        .glass_frame()
+        .corner_radius(size::GROOVE_RADIUS)
+        .inner_margin(egui::Margin::same(size::GROOVE_MARGIN));
+    let inside = field.rect.width() - f32::from(size::GROOVE_MARGIN) * 2.0 - 2.0;
+    let popup = Popup::menu(field).frame(frame).gap(4.0).close_behavior(close).width(inside);
+    popup
+        .show(|ui| {
+            ui.set_width(inside);
+            ui.spacing_mut().item_spacing.y = 1.0;
+            add(ui)
+        })
+        .map(|r| r.inner)
+}
+
 /// A choice from a list that opens. `name` is for screen readers, and tells
 /// it from others in the same place. True if it changed.
 pub fn dropdown<T: PartialEq + Clone>(
     ui: &mut Ui,
     name: &str,
     value: &mut T,
-    options: &[(T, &str)],
+    options: &[Choice<T>],
     width: f32,
 ) -> bool {
-    let shown = options.iter().find(|o| o.0 == *value).map_or("", |o| o.1);
-    let before = value.clone();
-    let list = egui::ComboBox::from_id_salt(name).width(width).selected_text(shown).show_ui(ui, |ui| {
-        for (option, text) in options {
-            ui.selectable_value(value, option.clone(), *text);
+    let shown = options.iter().find(|o| o.value == *value);
+    let field = opener(ui, name, shown.map_or("", |o| o.name), shown.and_then(|o| o.icon), width);
+    let chosen = opened(ui, &field, PopupCloseBehavior::CloseOnClick, |ui| {
+        let mut chosen = None;
+        for o in options {
+            let row = Row { name: o.name, icon: o.icon, selected: o.value == *value, ..Row::default() };
+            if list_row(ui, row).clicked() {
+                chosen = Some(o.value.clone());
+            }
         }
+        chosen
     });
-    list.response.widget_info(|| {
-        let mut info = WidgetInfo::labeled(Role::ComboBox, ui.is_enabled(), name);
-        info.current_text_value = Some(shown.into());
-        info
-    });
-    *value != before
+    let chosen = chosen.flatten().filter(|c| c != value);
+    if let Some(new) = &chosen {
+        *value = new.clone();
+    }
+    chosen.is_some()
+}
+
+/// A field that opens anything, such as a long list with a search field.
+/// `add` says when it is done; a click outside closes it too.
+pub fn picker(
+    ui: &mut Ui,
+    name: &str,
+    shown: &str,
+    icon: Option<Icon>,
+    width: f32,
+    add: impl FnOnce(&mut Ui) -> bool,
+) -> Response {
+    let field = opener(ui, name, shown, icon, width);
+    if opened(ui, &field, PopupCloseBehavior::CloseOnClickOutside, add) == Some(true) {
+        Popup::close_id(ui.ctx(), Popup::default_response_id(&field));
+    }
+    field
 }

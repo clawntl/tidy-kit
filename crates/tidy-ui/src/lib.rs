@@ -17,21 +17,23 @@
 //! An app that wants to be restyled by updating this crate leaves every colour,
 //! font and size to it, and takes `egui` from here ([`egui`]).
 //!
-//! The look follows SolidCraft's interface
-//! (<https://github.com/tangency-labs/solidcraft>, MIT OR Apache-2.0); the
-//! code here is its own.
+//! The look is "floating plates": what is sunk holds a value or a choice, what
+//! is raised is there to press, and what floats lets the page show through.
 
 mod controls;
+mod icon;
 mod list;
 mod page;
 
 pub use controls::{
-    Button, button, button_enabled, dropdown, search, segments, slider, switch, tabs, text_field,
+    Button, Choice, button, button_enabled, dropdown, picker, search, segments, slider, switch, tabs,
+    text_field,
 };
+pub use icon::{Glyph, Icon};
 pub use list::{Row, group, list, list_row};
 pub use page::{
-    badge, card, columns, error, footer, heading, heading_with, note, page, row, rule, sidebar, title,
-    warning,
+    badge, card, columns, error, field, footer, groove, heading, heading_with, note, page, picture_field,
+    row, rule, sidebar, stage, title, warning,
 };
 pub use tidy_theme::{self as theme, Theme, size};
 
@@ -54,6 +56,15 @@ fn paint_line(ui: &Ui, rect: Rect, text: &str, font: FontId, ink: Color32) -> f3
 
 fn width_of(ui: &Ui, text: &str, font: FontId) -> f32 {
     ui.fonts_mut(|f| f.layout_no_wrap(text.into(), font, Color32::WHITE)).size().x
+}
+
+/// Paints a raised piece.
+fn plate(ui: &Ui, rect: Rect, radius: u8, fill: Color32) {
+    let shadow = Theme::of(ui.ctx()).plate_shadow();
+    if ui.is_enabled() {
+        ui.painter().add(shadow.as_shape(rect, radius));
+    }
+    ui.painter().rect_filled(rect, radius, faded(ui, fill));
 }
 
 /// The ring around what has the keyboard.

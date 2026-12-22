@@ -1,7 +1,7 @@
 //! Every control on one page. `cargo run --example gallery`
 
 use eframe::egui::{self, Ui};
-use tidy_ui::{Button, Row};
+use tidy_ui::{Button, Choice, Glyph, Row};
 
 struct Gallery {
     page: usize,
@@ -19,19 +19,38 @@ impl eframe::App for Gallery {
         let theme = if self.dark { egui::Theme::Dark } else { egui::Theme::Light };
         ui.ctx().set_theme(theme);
         tidy_ui::sidebar(ui, |ui| {
-            tidy_ui::group(ui, "Pages");
-            for (i, name) in ["Controls", "Motion", "About"].into_iter().enumerate() {
-                let row = Row { name, selected: self.page == i, ..Row::default() };
-                if tidy_ui::list_row(ui, row).clicked() {
-                    self.page = i;
+            tidy_ui::groove(ui, |ui| {
+                let pages = [("Controls", Glyph::Sliders), ("Stage", Glyph::Cube), ("About", Glyph::Window)];
+                for (i, (name, glyph)) in pages.into_iter().enumerate() {
+                    let row =
+                        Row { name, icon: Some(glyph.into()), selected: self.page == i, ..Row::default() };
+                    if tidy_ui::list_row(ui, row).clicked() {
+                        self.page = i;
+                    }
                 }
-            }
+            });
         });
         tidy_ui::footer(ui, |ui| tidy_ui::note(ui, "Changes are saved as you make them."));
         tidy_ui::page(ui, |ui| {
             tidy_ui::heading_with(ui, "Controls", "Everything in tidy-ui", |ui| {
                 tidy_ui::button(ui, "Reset", Button::Normal)
             });
+            if self.page == 1 {
+                let dots = |ui: &mut Ui, free: egui::Rect| {
+                    let t = tidy_ui::Theme::of(ui.ctx());
+                    for i in 0..60 {
+                        let at = free.min + egui::vec2((i * 71 % 640) as f32, (i * 113 % 560) as f32);
+                        ui.painter().circle_filled(at, 18.0, if i % 3 == 0 { t.accent } else { t.control });
+                    }
+                };
+                tidy_ui::stage(ui, 600.0, dots, |ui| {
+                    tidy_ui::title(ui, "Floating card");
+                    tidy_ui::field(ui, "Name", |ui| {
+                        tidy_ui::text_field(ui, &mut self.text, "Name", ui.available_width())
+                    });
+                });
+                return;
+            }
             tidy_ui::card(ui, Some("Settings"), |ui| {
                 tidy_ui::row(ui, "Dark theme", "", |ui| tidy_ui::switch(ui, "Dark theme", &mut self.dark));
                 tidy_ui::rule(ui);
@@ -46,7 +65,11 @@ impl eframe::App for Gallery {
                 let views = [(0, "Part"), (1, "Assembly"), (2, "Drawing")];
                 tidy_ui::row(ui, "Segments", "", |ui| tidy_ui::segments(ui, &mut self.view, &views));
                 tidy_ui::rule(ui);
-                let units = [("mm", "Millimetres"), ("in", "Inches")];
+                let units = [("mm", "Millimetres"), ("in", "Inches")].map(|(value, name)| Choice {
+                    value,
+                    name,
+                    icon: Some(Glyph::Cube.into()),
+                });
                 tidy_ui::row(ui, "Dropdown", "", |ui| {
                     tidy_ui::dropdown(ui, "Unit", &mut self.unit, &units, tidy_ui::size::FIELD)
                 });
@@ -63,7 +86,7 @@ impl eframe::App for Gallery {
                 for (i, (name, detail)) in
                     [("Menu", "Radial menu"), ("Fit", "Zoom to fit")].into_iter().enumerate()
                 {
-                    let row = Row { name, detail, selected: i == 0, changed: i == 1 };
+                    let row = Row { name, detail, selected: i == 0, changed: i == 1, ..Row::default() };
                     tidy_ui::list_row(ui, row);
                 }
             });

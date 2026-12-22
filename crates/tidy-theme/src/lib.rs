@@ -4,48 +4,61 @@
 //! light or dark mode that is on with [`Theme::of`]. An app changes any value
 //! by handing its own themes to [`install_with`].
 //!
-//! The colours and sizes follow SolidCraft's built-in light and dark tokens
-//! (`crates/theme` of <https://github.com/tangency-labs/solidcraft> at
-//! `3d7e31e8`, MIT OR Apache-2.0).
+//! The look is "floating plates": sunken grooves with raised pieces in them,
+//! round handles, and cards that let the page show through.
 
-use egui::{Color32, Context, CornerRadius, FontFamily, FontId, Id, Margin, Stroke, vec2};
+use egui::{Color32, Context, CornerRadius, FontFamily, FontId, Frame, Id, Margin, Shadow, Stroke, vec2};
 
 const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
 /// Every colour the controls draw with.
+///
+/// One rule runs through them: what is sunk ([`Theme::groove`]) holds a value
+/// or a choice, what is raised ([`Theme::control`]) is there to press, and the
+/// accent marks what is chosen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
     /// Dark or light, which decides egui's own base style.
     pub dark: bool,
     /// Behind everything.
     pub background: Color32,
-    /// The list of pages at the side, and cards' headers.
-    pub sidebar: Color32,
+    /// Sunk: lists, tabs, fields, the tracks of sliders and switches.
+    pub groove: Color32,
+    /// The raised piece in a groove that marks what is chosen.
+    pub plate: Color32,
     /// Cards.
     pub card: Color32,
-    /// Buttons, segments and list rows.
+    /// What floats over the page: a card over a picture, open lists, hints.
+    pub glass: Color32,
+    /// How much shows through [`Theme::glass`], from 0 to 1.
+    pub see_through: f32,
+    /// Buttons.
     pub control: Color32,
-    /// Text fields.
-    pub field: Color32,
-    /// Under the pointer.
+    /// Buttons under the pointer.
     pub hover: Color32,
-    /// Around cards and panels.
+    /// The round handles of sliders and switches.
+    pub handle: Color32,
+    /// Around cards and what floats.
     pub border: Color32,
-    /// Around controls.
-    pub control_border: Color32,
-    /// Between rows, and a slider's track.
+    /// Between rows.
     pub rule: Color32,
+    /// Under what is raised.
+    pub shadow: Color32,
     /// Text.
     pub text: Color32,
     /// Less important text.
     pub dim: Color32,
-    /// What is on or chosen, and the main button.
+    /// Text and marks of what is chosen, and the filled part of a slider.
     pub accent: Color32,
-    /// Text on [`Theme::accent`].
-    pub on_accent: Color32,
-    /// Behind a selected row.
+    /// The main button, and switches that are on.
+    pub primary: Color32,
+    /// The main button under the pointer.
+    pub primary_hover: Color32,
+    /// Text on [`Theme::primary`].
+    pub on_primary: Color32,
+    /// Behind selected text and badges.
     pub selected: Color32,
     /// Text on [`Theme::selected`].
     pub selected_text: Color32,
@@ -58,19 +71,23 @@ pub struct Theme {
 /// Sizes in points, the same in every theme.
 pub mod size {
     /// Height of buttons, fields and segments.
-    pub const CONTROL: f32 = 28.0;
+    pub const CONTROL: f32 = 30.0;
     /// Height of a row in a list or in the list of pages.
-    pub const ROW: f32 = 32.0;
+    pub const ROW: f32 = 34.0;
     /// Width of a field for a word.
     pub const FIELD: f32 = 180.0;
     /// Width of a field or a choice with longer texts.
     pub const WIDE: f32 = 280.0;
     /// Width of the panel with the list of pages.
-    pub const SIDEBAR: f32 = 200.0;
+    pub const SIDEBAR: f32 = 212.0;
     /// Corners of controls.
-    pub const RADIUS: u8 = 6;
+    pub const RADIUS: u8 = 7;
+    /// Corners of grooves that hold raised pieces.
+    pub const GROOVE_RADIUS: u8 = 10;
+    /// Between a groove's edge and the pieces in it.
+    pub const GROOVE_MARGIN: i8 = 4;
     /// Corners of cards.
-    pub const CARD_RADIUS: u8 = 8;
+    pub const CARD_RADIUS: u8 = 12;
     /// Small text: group names, badges, hints.
     pub const SMALL: f32 = 11.5;
     /// Text.
@@ -85,45 +102,55 @@ impl Theme {
     /// The dark theme.
     pub const DARK: Self = Self {
         dark: true,
-        background: rgb(0x272B34),
-        sidebar: rgb(0x2F343E),
-        card: rgb(0x2F343E),
-        control: rgb(0x1C1F26),
-        field: rgb(0x1E2229),
-        hover: rgb(0x363D4A),
-        border: rgb(0x3F4552),
-        control_border: rgb(0x4A5262),
-        rule: rgb(0x3F4552),
-        text: rgb(0xDEE2E8),
-        dim: rgb(0xB4BBC8),
-        accent: rgb(0x3A88EE),
-        on_accent: rgb(0x0F1620),
-        selected: rgb(0x2A466E),
-        selected_text: rgb(0x9CC7F5),
-        error: rgb(0xF06460),
-        warning: rgb(0xECAA46),
+        background: rgb(0x30343C),
+        groove: rgb(0x212429),
+        plate: rgb(0x3D434E),
+        card: rgb(0x383D46),
+        glass: rgb(0x363A43),
+        see_through: 0.22,
+        control: rgb(0x555C6B),
+        hover: rgb(0x626A7B),
+        handle: rgb(0xE6E9EF),
+        border: rgb(0x4C525E),
+        rule: rgb(0x474C57),
+        shadow: Color32::from_black_alpha(80),
+        text: rgb(0xECEEF2),
+        dim: rgb(0xB4BAC6),
+        accent: rgb(0x7DB4FF),
+        primary: rgb(0x3B74C9),
+        primary_hover: rgb(0x336ABD),
+        on_primary: rgb(0xFFFFFF),
+        selected: rgb(0x2E4A73),
+        selected_text: rgb(0xB5D5FF),
+        error: rgb(0xFF9490),
+        warning: rgb(0xF0B65A),
     };
 
     /// The light theme.
     pub const LIGHT: Self = Self {
         dark: false,
-        background: rgb(0xFFFFFF),
-        sidebar: rgb(0xF4F6F9),
-        card: rgb(0xF4F6F9),
-        control: rgb(0xFFFFFF),
-        field: rgb(0xFFFFFF),
-        hover: rgb(0xE2EAF6),
-        border: rgb(0xD5DBE3),
-        control_border: rgb(0xC3CBD6),
-        rule: rgb(0xE0E5EC),
+        background: rgb(0xE9ECF1),
+        groove: rgb(0xCED5DF),
+        plate: rgb(0xFFFFFF),
+        card: rgb(0xF6F8FA),
+        glass: rgb(0xF8FAFC),
+        see_through: 0.2,
+        control: rgb(0xBFC8D6),
+        hover: rgb(0xB0BBCC),
+        handle: rgb(0xFFFFFF),
+        border: rgb(0xCBD2DC),
+        rule: rgb(0xDDE2E9),
+        shadow: Color32::from_black_alpha(40),
         text: rgb(0x1B2430),
-        dim: rgb(0x4A5868),
-        accent: rgb(0x236EAD),
-        on_accent: rgb(0xFFFFFF),
-        selected: rgb(0xE8F1FA),
-        selected_text: rgb(0x1A507F),
+        dim: rgb(0x455262),
+        accent: rgb(0x1A5CA3),
+        primary: rgb(0x2A6CB8),
+        primary_hover: rgb(0x225EA5),
+        on_primary: rgb(0xFFFFFF),
+        selected: rgb(0xCFE2F6),
+        selected_text: rgb(0x17487A),
         error: rgb(0xA1342C),
-        warning: rgb(0x9A5B00),
+        warning: rgb(0x855000),
     };
 
     /// The theme of the mode that is on.
@@ -133,20 +160,36 @@ impl Theme {
         own.unwrap_or(if dark { Self::DARK } else { Self::LIGHT })
     }
 
-    /// The outline of a control.
-    pub fn outline(&self) -> Stroke {
-        Stroke::new(1.0, self.control_border)
+    /// What floats, with its transparency.
+    pub fn glass_fill(&self) -> Color32 {
+        self.glass.gamma_multiply(1.0 - self.see_through.clamp(0.0, 1.0))
+    }
+
+    /// The frame of what floats.
+    pub fn glass_frame(&self) -> Frame {
+        Frame::NONE
+            .fill(self.glass_fill())
+            .stroke(Stroke::new(1.0, self.border))
+            .corner_radius(size::CARD_RADIUS)
+            .shadow(Shadow { offset: [0, 5], blur: 16, spread: 0, color: self.shadow.gamma_multiply(0.7) })
+    }
+
+    /// Right under a raised piece.
+    pub fn plate_shadow(&self) -> Shadow {
+        Shadow { offset: [0, 1], blur: 4, spread: 0, color: self.shadow }
     }
 
     fn style(&self, s: &mut egui::Style) {
         let mut v = if self.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
         v.panel_fill = self.background;
-        v.window_fill = self.background;
+        v.window_fill = self.glass_fill();
         v.window_stroke = Stroke::new(1.0, self.border);
         v.window_corner_radius = CornerRadius::same(size::CARD_RADIUS);
-        v.menu_corner_radius = CornerRadius::same(size::RADIUS);
-        v.extreme_bg_color = self.field;
-        v.text_edit_bg_color = Some(self.field);
+        v.menu_corner_radius = CornerRadius::same(size::GROOVE_RADIUS);
+        v.popup_shadow = self.glass_frame().shadow;
+        v.window_shadow = v.popup_shadow;
+        v.extreme_bg_color = self.groove;
+        v.text_edit_bg_color = Some(self.groove);
         v.faint_bg_color = self.card;
         v.weak_text_color = Some(self.dim);
         v.hyperlink_color = self.accent;
@@ -157,10 +200,10 @@ impl Theme {
         let w = &mut v.widgets;
         for (state, fill, border) in [
             (&mut w.noninteractive, self.background, self.border),
-            (&mut w.inactive, self.control, self.control_border),
-            (&mut w.hovered, self.hover, self.control_border),
-            (&mut w.active, self.selected, self.accent),
-            (&mut w.open, self.hover, self.control_border),
+            (&mut w.inactive, self.control, Color32::TRANSPARENT),
+            (&mut w.hovered, self.hover, Color32::TRANSPARENT),
+            (&mut w.active, self.hover, self.accent),
+            (&mut w.open, self.hover, Color32::TRANSPARENT),
         ] {
             state.bg_fill = fill;
             state.weak_bg_fill = fill;
@@ -264,20 +307,43 @@ mod tests {
     #[test]
     fn text_can_be_read() {
         for t in [Theme::LIGHT, Theme::DARK] {
-            for fill in [t.background, t.sidebar, t.card, t.control, t.field, t.hover] {
+            // Glass over the darkest and the lightest it floats on.
+            let over = |under: Color32| t.glass.lerp_to_gamma(under, t.see_through);
+            let glass = [over(t.groove), over(t.background), over(t.control)];
+            let quiet = [t.background, t.groove, t.plate, t.card];
+            for fill in quiet.into_iter().chain(glass) {
                 for ink in [t.text, t.dim] {
                     let c = contrast(ink, fill);
                     assert!(c >= 4.5, "{ink:?} on {fill:?}: {c}");
                 }
             }
-            for (ink, fill) in [(t.selected_text, t.selected), (t.on_accent, t.accent)] {
+            for (ink, fill) in [
+                (t.text, t.control),
+                (t.text, t.hover),
+                (t.accent, t.plate),
+                (t.selected_text, t.selected),
+                (t.on_primary, t.primary),
+                (t.on_primary, t.primary_hover),
+                (t.error, t.background),
+                (t.warning, t.background),
+                (t.warning, over(t.background)),
+            ] {
                 let c = contrast(ink, fill);
                 assert!(c >= 4.5, "{ink:?} on {fill:?}: {c}");
             }
-            for ink in [t.error, t.warning] {
-                let c = contrast(ink, t.background);
-                assert!(c >= 4.5, "{ink:?}: {c}");
+        }
+    }
+
+    #[test]
+    fn what_is_pressed_differs_from_what_is_behind_it() {
+        for t in [Theme::LIGHT, Theme::DARK] {
+            for behind in [t.background, t.card, t.glass] {
+                for piece in [t.control, t.groove] {
+                    let c = contrast(piece, behind);
+                    assert!(c >= 1.2, "{piece:?} on {behind:?}: {c}");
+                }
             }
+            assert!(contrast(t.plate, t.groove) >= 1.3);
         }
     }
 

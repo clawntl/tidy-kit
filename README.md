@@ -3,7 +3,16 @@
 Theme and controls for [egui](https://github.com/emilk/egui) apps, for egui 0.38.
 
 - **`tidy-theme`**: colours (light and dark), sizes and fonts.
-- **`tidy-ui`**: buttons, switches, segments, tabs, sliders, dropdowns, search fields, lists, and the parts of a settings page (sidebar, heading, card, row, columns, footer).
+- **`tidy-ui`**: buttons, switches, segments, tabs, sliders, dropdowns, search fields, lists, icons, and the parts of a settings page (sidebar, heading, card, row, stage, columns, footer).
+
+## The look
+
+"Floating plates", dark and light. One rule runs through it:
+
+- What is **sunk** (`Theme::groove`) holds a value or a choice: lists, tabs, fields, the tracks of sliders and switches. The chosen one is a raised plate in it.
+- What is **raised** (`Theme::control`) is there to press.
+- **Blue** marks what is chosen (`Theme::accent`) and the main action (`Theme::primary`).
+- What **floats** lets the page show through: open lists, and the card of a `stage` over a picture. `Theme::see_through` says how much; 0 makes it solid.
 
 ## Use it
 
@@ -49,6 +58,6 @@ tidy_ui::theme::install_with(ctx, Theme::LIGHT, dark);
 
 ## Credits and licence
 
-The look, and the colour and size values, follow the interface of [SolidCraft](https://github.com/tangency-labs/solidcraft) (MIT OR Apache-2.0). The code is written for this kit; none of SolidCraft's name, logo or icons are used.
+The first version followed the interface of [SolidCraft](https://github.com/tangency-labs/solidcraft) (MIT OR Apache-2.0), and some sizes still come from it. The look and the code are this kit's own.
 
 MIT (`LICENSE-MIT`). The font IBM Plex Sans in `crates/tidy-theme/fonts` is under the SIL Open Font License 1.1 (`OFL.txt` next to it).

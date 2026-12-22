@@ -3,7 +3,7 @@
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
-use tidy_ui::Row;
+use tidy_ui::{Choice, Glyph, Icon, Row};
 
 fn window<S: 'static>(state: S, ui: impl FnMut(&mut egui::Ui, &mut S) + 'static) -> Harness<'static, S> {
     let mut ui = ui;
@@ -95,10 +95,60 @@ fn a_list_and_a_search() {
     assert_eq!(*w.state(), (1, String::new()));
 }
 
+const UNITS: [Choice<i32>; 2] = [
+    Choice { value: 1, name: "Millimetres", icon: None },
+    Choice { value: 2, name: "Inches", icon: Some(Icon::Glyph(Glyph::Cube)) },
+];
+
+#[test]
+fn a_stage_keeps_the_pointer_from_its_picture() {
+    let mut w = window((0, 0), |ui, n| {
+        let (picture, card) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+        tidy_ui::stage(
+            ui,
+            600.0,
+            |ui, free| {
+                assert!(free.bottom() < ui.max_rect().bottom());
+                picture.set(ui.interact(ui.max_rect(), ui.scope_id(), egui::Sense::click()).clicked());
+            },
+            |ui| {
+                tidy_ui::note(ui, "On the card");
+                card.set(tidy_ui::button(ui, "Press", tidy_ui::Button::Normal).clicked());
+            },
+        );
+        n.0 += i32::from(picture.get());
+        n.1 += i32::from(card.get());
+    });
+    w.run();
+    w.get_by_label("On the card").click();
+    w.run();
+    w.get_by_label("Press").click();
+    w.run();
+    assert_eq!(*w.state(), (0, 1));
+}
+
+#[test]
+fn a_picker_closes_when_it_is_done() {
+    let mut w = window(0, |ui, n| {
+        tidy_ui::picker(ui, "Command", "None", None, 200.0, |ui| {
+            let done = tidy_ui::list_row(ui, Row { name: "Measure", ..Row::default() }).clicked();
+            *n += i32::from(done);
+            done
+        });
+    });
+    w.run();
+    w.get_by_role_and_label(Role::ComboBox, "Command").click();
+    w.run();
+    w.get_by_label("Measure").click();
+    w.run();
+    assert_eq!(*w.state(), 1);
+    assert!(w.query_by_label("Measure").is_none());
+}
+
 #[test]
 fn a_dropdown_has_a_name_and_chooses() {
     let mut w = window(1, |ui, v| {
-        tidy_ui::dropdown(ui, "Unit", v, &[(1, "Millimetres"), (2, "Inches")], 160.0);
+        tidy_ui::dropdown(ui, "Unit", v, &UNITS, 160.0);
     });
     w.run();
     w.get_by_role_and_label(Role::ComboBox, "Unit").click();

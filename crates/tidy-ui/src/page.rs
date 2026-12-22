@@ -1,7 +1,7 @@
 //! The parts of a settings page.
 
 use egui::{
-    Align, Frame, InnerResponse, Layout, Margin, RichText, Role, Sense, Stroke, Ui, WidgetInfo, vec2,
+    Align, Frame, InnerResponse, Layout, Margin, Rect, RichText, Role, Sense, Stroke, Ui, WidgetInfo, vec2,
 };
 use tidy_theme::{Theme, regular, semibold, size};
 
@@ -10,11 +10,28 @@ use crate::{faded, paint_line};
 /// The panel with the list of pages, at the left edge.
 pub fn sidebar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     let t = Theme::of(ui.ctx());
-    let frame = Frame::NONE.fill(t.sidebar).inner_margin(Margin::same(10));
-    egui::Panel::left("tidy-sidebar").exact_size(size::SIDEBAR).resizable(false).frame(frame).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        add(ui)
-    })
+    let frame =
+        Frame::NONE.fill(t.background).inner_margin(Margin { left: 12, right: 0, top: 12, bottom: 8 });
+    egui::Panel::left("tidy-sidebar")
+        .exact_size(size::SIDEBAR)
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(frame)
+        .show(ui, add)
+}
+
+/// Something sunk, for a list of raised pieces. As wide as there is room.
+pub fn groove<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+    let t = Theme::of(ui.ctx());
+    Frame::NONE
+        .fill(t.groove)
+        .corner_radius(size::GROOVE_RADIUS)
+        .inner_margin(Margin::same(size::GROOVE_MARGIN))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 2.0;
+            add(ui)
+        })
 }
 
 /// A page's title and what the page is for.
@@ -55,7 +72,7 @@ pub fn card<R>(ui: &mut Ui, title: Option<&str>, add: impl FnOnce(&mut Ui) -> R)
         .fill(t.card)
         .stroke(Stroke::new(1.0, t.border))
         .corner_radius(size::CARD_RADIUS)
-        .inner_margin(Margin::symmetric(12, 6))
+        .inner_margin(Margin::symmetric(14, 6))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             add(ui)
@@ -67,7 +84,7 @@ pub fn card<R>(ui: &mut Ui, title: Option<&str>, add: impl FnOnce(&mut Ui) -> R)
 /// One setting: its name, a hint under it, and its control at the right end.
 pub fn row<R>(ui: &mut Ui, name: &str, hint: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     let t = Theme::of(ui.ctx());
-    let height = if hint.is_empty() { 36.0 } else { 46.0 };
+    let height = if hint.is_empty() { 40.0 } else { 48.0 };
     ui.allocate_ui_with_layout(
         vec2(ui.available_width(), height),
         Layout::right_to_left(Align::Center),
@@ -91,6 +108,79 @@ pub fn row<R>(ui: &mut Ui, name: &str, hint: &str, add: impl FnOnce(&mut Ui) -> 
     .inner
 }
 
+/// A setting that is easier to grasp from a picture, which the app paints into
+/// the square it gets: the name and a small control at the right end, and the
+/// main control below.
+pub fn picture_field(
+    ui: &mut Ui,
+    picture: impl FnOnce(&Ui, Rect),
+    name: &str,
+    small: impl FnOnce(&mut Ui),
+    main: impl FnOnce(&mut Ui),
+) {
+    let t = Theme::of(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = vec2(10.0, 2.0);
+        let (square, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+        picture(ui, square);
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                let font = regular(size::BODY);
+                let width = crate::width_of(ui, name, font.clone()) + 1.0;
+                let (rect, response) = ui.allocate_exact_size(vec2(width, size::CONTROL), Sense::hover());
+                paint_line(ui, rect, name, font, faded(ui, t.text));
+                response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), name));
+                ui.with_layout(Layout::right_to_left(Align::Center), small);
+            });
+            ui.horizontal(main);
+        });
+    });
+}
+
+/// A name with its control right after it, filling the rest of the line. For
+/// narrow places like the card of a [`stage`].
+pub fn field<R>(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let t = Theme::of(ui.ctx());
+    ui.horizontal(|ui| {
+        let (rect, response) = ui.allocate_exact_size(vec2(72.0, size::CONTROL), Sense::hover());
+        paint_line(ui, rect, name, regular(size::BODY), faded(ui, t.text));
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), name));
+        add(ui)
+    })
+    .inner
+}
+
+/// A picture that fills the rest of the page, with a card floating over its
+/// lower part, up to `width` wide. `picture` gets the part that the card leaves
+/// free.
+pub fn stage(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card: impl FnOnce(&mut Ui)) {
+    const GAP: f32 = 10.0;
+    let t = Theme::of(ui.ctx());
+    let area = ui.available_rect_before_wrap();
+    let id = ui.scope_id().with("tidy-stage");
+    let height: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(150.0);
+    let back = &mut ui.new_child(egui::UiBuilder::new().id_salt("picture").max_rect(area));
+    back.shrink_clip_rect(area);
+    let top = area.bottom() - GAP - height;
+    picture(back, area.with_max_y(top - GAP));
+
+    let width = (area.width() - 2.0 * GAP).min(width);
+    let place = Rect::from_min_size(egui::pos2(area.center().x - width / 2.0, top), vec2(width, height));
+    // What is behind the card is not there for the pointer.
+    ui.interact(place, id, Sense::click_and_drag());
+    let front = &mut ui.new_child(egui::UiBuilder::new().id_salt("card").max_rect(place));
+    let shown = t.glass_frame().inner_margin(Margin::symmetric(16, 12)).show(front, |ui| {
+        ui.set_width(ui.available_width());
+        card(ui);
+    });
+    let now = shown.response.rect.height();
+    if (now - height).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(id, now));
+        ui.ctx().request_discard("the card of a stage has another height");
+    }
+    ui.advance_cursor_after_rect(area);
+}
+
 /// A thin line between rows.
 pub fn rule(ui: &mut Ui) {
     let t = Theme::of(ui.ctx());
@@ -110,9 +200,10 @@ pub fn badge(ui: &mut Ui, text: &str) {
 /// Call it before the page itself.
 pub fn footer<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     let t = Theme::of(ui.ctx());
-    let frame = Frame::NONE.fill(t.sidebar).inner_margin(Margin::symmetric(12, 6));
+    let frame = Frame::NONE.fill(t.background).inner_margin(Margin::symmetric(16, 6));
     egui::Panel::bottom("tidy-footer")
-        .exact_size(40.0)
+        .exact_size(44.0)
+        .show_separator_line(false)
         .resizable(false)
         .frame(frame)
         .show(ui, |ui| ui.with_layout(Layout::left_to_right(Align::Center), add).inner)
