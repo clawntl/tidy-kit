@@ -53,6 +53,7 @@ Keep to these rules; the owner chose them:
 
 - The updater of every published app calls the installer with its options (`--silent`, `--me`, `--everyone`, `--log=`), and those versions stay in use. Never change what an option or an exit code means (`main.rs` of `tidy-setup`).
 - `id` in `tidy.toml`, the name `uninstall.exe` and the format of `setup.json` are how the installer and the updater find an app. Keep them.
+- The installer removes another program (`conflicts`, `remover`) only after its window has said so, or with `--replace`. That program's settings stay unless the user chooses otherwise.
 - The installer replaces all files or none. An update never touches the user's settings.
 - The uninstaller leaves nothing of the app (the owner's wish): its folder, settings, shortcuts, `PATH`, start entries, registry keys. It must never delete anything else: `config.rs` of `tidy-pack` refuses folders and keys that others share, and a folder that had other files in it before is kept with them. Whatever the installer adds to Windows, `traces.rs` has to take out again, and `test-setup.ps1` has to check it.
 - Do not install anything on the owner's computer to test it. Tests of `install.rs` use a temporary folder and leave the registry alone; `sample/test-setup.ps1` does the real thing in CI only. Tests of the window never press Install or Remove. To see the window, make the sample's installer and run it with `--screenshot`.

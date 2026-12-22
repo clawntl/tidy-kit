@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
@@ -74,6 +74,62 @@ pub struct Windows {
     /// one: `{8D3C2B9E-...}`. Its installations are taken over.
     #[serde(default)]
     pub inno: Option<String>,
+    /// The app is for all users of the computer: there is no choice. The three
+    /// lists after the next one need it.
+    #[serde(default)]
+    pub all_users: bool,
+    /// Programs that cannot be there at the same time, by the start of their
+    /// names in Windows' list of apps. The installer asks the user to remove
+    /// them first.
+    #[serde(default)]
+    pub conflicts: Vec<String>,
+    /// A program of the package that removes the `conflicts`, if the user
+    /// agrees. It is called with `--remove`, and with `--settings` too if the
+    /// user's settings of those programs are to go. It shows nothing, and ends
+    /// with 0 if it worked, or with 3 if that needs a restart to be complete.
+    #[serde(default)]
+    pub remover: Option<String>,
+    /// Files of the package that Windows' `System32` gets a copy of, for other
+    /// programs: `x64/some.dll`. The installer never replaces a file that it
+    /// has not put there itself.
+    #[serde(default)]
+    pub system32: Vec<String>,
+    /// The same for `SysWOW64`, where 32-bit programs look.
+    #[serde(default)]
+    pub syswow64: Vec<String>,
+    /// COM libraries of the package that `regsvr32` registers, 64-bit or
+    /// 32-bit.
+    #[serde(default)]
+    pub register: Vec<String>,
+    /// Registry values that other programs look for.
+    #[serde(default)]
+    pub values: Vec<Value>,
+    /// Programs of the package that may run without a window. Before their
+    /// files are replaced or deleted they are called with `--quit`, and have
+    /// to end those that run.
+    #[serde(default)]
+    pub quit: Vec<String>,
+    /// Programs of the package that take out what the app has added for a
+    /// user, when the app is removed. They are called with `--remove` as that
+    /// user, before any file goes, and may ask.
+    #[serde(default)]
+    pub cleanup: Vec<String>,
+}
+
+/// A text in the registry, in `HKEY_LOCAL_MACHINE` if the app is for all users,
+/// or in `HKEY_CURRENT_USER`. The uninstaller takes it out unless somebody has
+/// changed it, and the keys above it if they are empty then.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Value {
+    /// `Software\\Vendor\\Product`. That of 32-bit programs is
+    /// `Software\\WOW6432Node\\...`.
+    pub key: String,
+    /// Empty for the key's own value.
+    #[serde(default)]
+    pub name: String,
+    /// `{folder}` in it becomes the app's folder.
+    pub text: String,
 }
 
 /// For the packages and the menu entry.
@@ -154,6 +210,18 @@ fn own_key(name: &str) -> bool {
     }
 }
 
+/// Whether an app may put values into this key: not into Windows' own.
+fn open_key(name: &str) -> bool {
+    let parts: Vec<String> = name.split('\\').map(str::to_ascii_lowercase).collect();
+    let below = match parts.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["software", "wow6432node", ref rest @ ..] | ["software", ref rest @ ..] => rest.to_vec(),
+        _ => return false,
+    };
+    below.len() > 1
+        && !["microsoft", "policies", "wow6432node"].contains(&below[0])
+        && parts.iter().all(|p| !p.is_empty() && p.trim() == p)
+}
+
 impl Config {
     /// Reads `tidy.toml` in this folder.
     pub fn read(folder: &Path) -> Result<Self> {
@@ -181,6 +249,18 @@ impl Config {
             }
             if let Some(name) = w.registry.iter().find(|k| !own_key(k)) {
                 return Err(Error::file(&file, format!("registry: {name} is not a key of the app alone")));
+            }
+            if let Some(v) = w.values.iter().find(|v| !open_key(&v.key)) {
+                return Err(Error::file(&file, format!("values: {} is not for apps", v.key)));
+            }
+            if !w.all_users && [&w.system32, &w.syswow64, &w.register].iter().any(|l| !l.is_empty()) {
+                return Err(Error::file(&file, "system32, syswow64 and register need all_users = true"));
+            }
+            if w.remover.is_some() && !(w.all_users && !w.conflicts.is_empty()) {
+                return Err(Error::file(&file, "remover needs conflicts and all_users = true"));
+            }
+            if w.conflicts.iter().any(|c| c.trim().is_empty() || config.name.starts_with(c.as_str())) {
+                return Err(Error::file(&file, "conflicts: names of other programs only"));
             }
         }
         Ok(config)
@@ -237,6 +317,18 @@ mod tests {
             ["", "Software", r"Software\", r"Software\Microsoft\Windows", r"Software\Classes", "System\\x"]
         {
             assert!(!own_key(bad), "{bad}");
+        }
+        for good in [r"Software\Vendor\x", r"SOFTWARE\WOW6432Node\Vendor\x", r"Software\Classes\x"] {
+            assert!(open_key(good), "{good}");
+        }
+        for bad in [
+            r"Software\x",
+            r"Software\Microsoft\Windows",
+            r"Software\WOW6432Node\x",
+            r"System\a\b",
+            r"Software\a\\b",
+        ] {
+            assert!(!open_key(bad), "{bad}");
         }
         assert!(own_key(r"Software\Classes\CLSID\{1}") && !own_key(r"Software\Classes\CLSID"));
     }

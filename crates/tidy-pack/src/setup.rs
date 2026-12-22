@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::Value;
 use crate::{Config, Error, Result};
 
 /// The resource with [`App`] as JSON.
@@ -31,6 +32,15 @@ pub struct App {
     pub folders: Vec<String>,
     pub registry: Vec<String>,
     pub inno: Option<String>,
+    pub all_users: bool,
+    pub conflicts: Vec<String>,
+    pub remover: Option<String>,
+    pub system32: Vec<String>,
+    pub syswow64: Vec<String>,
+    pub register: Vec<String>,
+    pub values: Vec<Value>,
+    pub quit: Vec<String>,
+    pub cleanup: Vec<String>,
     /// The text of the licence.
     pub license: Option<String>,
 }
@@ -66,6 +76,12 @@ pub(crate) fn make(
     use crate::resources::{self, Resource};
 
     let windows = config.windows.as_ref().ok_or_else(|| Error("tidy.toml has no [windows]".into()))?;
+    let named = [&windows.system32, &windows.syswow64, &windows.register, &windows.quit, &windows.cleanup];
+    if let Some(name) =
+        named.into_iter().flatten().chain(&windows.remover).find(|n| files.iter().all(|(f, _)| f != *n))
+    {
+        return Err(Error(format!("tidy.toml: {name} is not in the package")));
+    }
     let license = config.license_file.as_ref().map(|f| config.path(f));
     let license = license.map(|f| std::fs::read_to_string(&f).map_err(|e| Error::file(&f, e))).transpose()?;
     let app = App {
@@ -80,6 +96,15 @@ pub(crate) fn make(
         folders: windows.folders.clone(),
         registry: windows.registry.clone(),
         inno: windows.inno.clone(),
+        all_users: windows.all_users,
+        conflicts: windows.conflicts.clone(),
+        remover: windows.remover.clone(),
+        system32: windows.system32.clone(),
+        syswow64: windows.syswow64.clone(),
+        register: windows.register.clone(),
+        values: windows.values.clone(),
+        quit: windows.quit.clone(),
+        cleanup: windows.cleanup.clone(),
         license,
     };
     let icon = config.path(&windows.icon);

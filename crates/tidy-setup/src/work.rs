@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use tidy_app::Shot;
 use tidy_pack::setup::{APP, App, FILES};
 
-use crate::install::{self, Found, Places, Plan};
+use crate::install::{self, Conflicts, Found, Places, Plan};
+use crate::traces::Registry;
 use crate::ui;
 use crate::windows::{self, Folder};
 
@@ -55,6 +56,7 @@ struct Options {
     log: Option<PathBuf>,
     no_start: bool,
     desktop: Option<bool>,
+    conflicts: Conflicts,
     /// Started again as administrator by the process with this number.
     parent: Option<u32>,
 }
@@ -76,6 +78,8 @@ impl Options {
                 ("--no-start", None) => o.no_start = true,
                 ("--desktop", None) => o.desktop = Some(true),
                 ("--no-desktop", None) => o.desktop = Some(false),
+                ("--replace", None) => o.conflicts = Conflicts::Remove { settings: false },
+                ("--replace-settings", None) => o.conflicts = Conflicts::Remove { settings: true },
                 ("--parent", Some(id)) if id.parse::<u32>().is_ok() => o.parent = id.parse().ok(),
                 _ => return Err(format!("This is not an option of the installer: {arg}")),
             }
@@ -109,45 +113,79 @@ pub fn default_folder(app: &App, all_users: bool) -> Result<PathBuf, String> {
     Ok(windows::folder(Folder::Programs { all_users })?.join(&app.name))
 }
 
+/// What the user has to do first.
+pub fn blocked(there: &str) -> String {
+    format!("{there} is installed. Remove it in Windows' settings, under Apps, first.")
+}
+
+/// The exit code for an installer that has started this one as administrator:
+/// it worked, and the computer has to be restarted.
+const RESTART: u32 = 3;
+
 impl Job {
+    /// A program that cannot stay, by its name in Windows' list.
+    pub fn conflict(&self) -> Option<String> {
+        match self.task {
+            Task::Install { .. } => Registry::conflict(&self.app.conflicts),
+            Task::Remove => None,
+        }
+    }
+
     pub fn is_running(&self) -> bool {
         self.app.running.iter().any(|name| windows::is_running(name))
     }
 
     /// Does it, as administrator if it has to be. `silent` shows no messages.
-    pub fn run(&self, plan: &Plan, silent: bool, tell: &dyn Fn(f32)) -> Result<(), Stop> {
+    /// Returns whether the computer has to be restarted.
+    pub fn run(&self, plan: &Plan, silent: bool, tell: &dyn Fn(f32)) -> Result<bool, Stop> {
+        let agreed = plan.conflicts != Conflicts::Keep && self.app.remover.is_some();
+        if let Some(there) = self.conflict().filter(|_| !agreed) {
+            return Err(Stop::Failed(blocked(&there)));
+        }
         if self.is_running() {
             return Err(Stop::Running);
         }
+        if matches!(self.task, Task::Remove) {
+            // As this user, and not as an administrator.
+            install::cleanup(&self.app, &plan.folder)?;
+        }
         if plan.all_users && !windows::is_admin() {
-            self.run_as_admin(plan, silent)?;
+            let restart = self.run_as_admin(plan, silent)?;
             if matches!(self.task, Task::Remove) {
                 // This user's, whose folders can be in other places than the
                 // administrator could find.
                 install::remove_settings(&self.app, &Places::of(false)?)?;
             }
-            return Ok(());
+            return Ok(restart);
         }
         let places = Places::of(plan.all_users)?;
         match &self.task {
             Task::Install { files, .. } => {
-                install::install(&self.app, files, &self.setup, plan, &places, tell)?;
+                Ok(install::install(&self.app, files, &self.setup, plan, &places, tell)?)
             }
-            Task::Remove => install::remove(&self.app, plan, &places)?,
+            Task::Remove => {
+                install::remove(&self.app, plan, &places)?;
+                Ok(false)
+            }
         }
-        Ok(())
     }
 
-    fn run_as_admin(&self, plan: &Plan, silent: bool) -> Result<(), Stop> {
+    fn run_as_admin(&self, plan: &Plan, silent: bool) -> Result<bool, Stop> {
         let mut args: Vec<String> = ["--silent", "--everyone", "--no-start"].map(Into::into).into();
         args.push(format!("--folder={}", plan.folder.display()));
         args.push(if plan.desktop { "--desktop" } else { "--no-desktop" }.into());
+        match plan.conflicts {
+            Conflicts::Keep => {}
+            Conflicts::Remove { settings: false } => args.push("--replace".into()),
+            Conflicts::Remove { settings: true } => args.push("--replace-settings".into()),
+        }
         if !silent {
             // It also shows what goes wrong.
             args.push(format!("--parent={}", std::process::id()));
         }
         match windows::run_as_admin(&self.setup, &args)? {
-            Some(0) => Ok(()),
+            Some(0) => Ok(false),
+            Some(RESTART) => Ok(true),
             None => Err(Stop::Refused),
             Some(5) => Err(Stop::Running),
             Some(_) => Err(Stop::Failed("It did not work.".into())),
@@ -171,7 +209,12 @@ fn plan(job: &Job, options: &Options) -> Result<Plan, String> {
     match &job.task {
         Task::Install { found, .. } => {
             let found = found.as_ref();
-            let all_users = options.all_users.or(found.map(|f| f.all_users)).unwrap_or(false);
+            let all_users = match options.all_users {
+                Some(false) if job.app.all_users => {
+                    return Err(format!("{} can only be installed for all users.", job.app.name));
+                }
+                choice => choice.or(found.map(|f| f.all_users)).unwrap_or(job.app.all_users),
+            };
             let folder = match (&options.folder, found) {
                 (Some(folder), _) => folder.clone(),
                 (None, Some(found)) => found.folder.clone(),
@@ -180,7 +223,8 @@ fn plan(job: &Job, options: &Options) -> Result<Plan, String> {
             // An update leaves it as it is.
             let there = || Places::of(all_users).is_ok_and(|p| p.has_desktop_link(&job.app));
             let desktop = options.desktop.unwrap_or_else(there);
-            Ok(Plan { all_users, own_folder: install::is_own(&folder, found.is_some()), folder, desktop })
+            let own_folder = install::is_own(&folder, found.is_some());
+            Ok(Plan { all_users, own_folder, folder, desktop, conflicts: options.conflicts })
         }
         Task::Remove => {
             let folder = job.setup.parent().unwrap_or(&job.setup).to_owned();
@@ -189,13 +233,13 @@ fn plan(job: &Job, options: &Options) -> Result<Plan, String> {
     }
 }
 
-fn silently(job: &Job, plan: &Plan, options: &Options) -> Result<(), Stop> {
+fn silently(job: &Job, plan: &Plan, options: &Options) -> Result<bool, Stop> {
     // The app that updates itself has started this and is about to close.
     let started = Instant::now();
     while job.is_running() && started.elapsed() < Duration::from_secs(20) {
         std::thread::sleep(Duration::from_millis(100));
     }
-    job.run(plan, options.parent.is_none(), &|_| ())?;
+    let restart = job.run(plan, options.parent.is_none(), &|_| ())?;
     if matches!(job.task, Task::Remove) {
         // With an administrator's rights, the one with those does it.
         if !plan.all_users || windows::is_admin() {
@@ -204,7 +248,7 @@ fn silently(job: &Job, plan: &Plan, options: &Options) -> Result<(), Stop> {
     } else if !options.no_start {
         job.start(plan);
     }
-    Ok(())
+    Ok(restart)
 }
 
 pub fn main() -> ExitCode {
@@ -248,12 +292,17 @@ pub fn main() -> ExitCode {
         if let Some(mut log) = options.log.and_then(|f| std::fs::File::create(f).ok()) {
             let what = if matches!(job.task, Task::Remove) { "Removed" } else { "Installed" };
             let _ = match &result {
-                Ok(()) => writeln!(log, "{what} {} {}: {plan:?}", job.app.name, job.app.version),
+                Ok(restart) => {
+                    let (name, version) = (&job.app.name, &job.app.version);
+                    writeln!(log, "{what} {name} {version}: {plan:?}, restart: {restart}")
+                }
                 Err(e) => writeln!(log, "{}: {plan:?}", e.text(&job.app.name)),
             };
         }
         return match result {
-            Ok(()) => ExitCode::SUCCESS,
+            // Whoever starts it without a window knows only 0.
+            Ok(true) if options.parent.is_some() => ExitCode::from(RESTART as u8),
+            Ok(_) => ExitCode::SUCCESS,
             Err(e) => {
                 if options.parent.is_some() {
                     windows::message_error(&title, &e.text(&job.app.name));
@@ -275,7 +324,7 @@ pub fn main() -> ExitCode {
             return ExitCode::from(2);
         }
         return match silently(&job, &plan, &options) {
-            Ok(()) => ExitCode::SUCCESS,
+            Ok(_) => ExitCode::SUCCESS,
             Err(e) => {
                 windows::message_error(&title, &e.text(&job.app.name));
                 ExitCode::from(e.code())
@@ -305,6 +354,8 @@ mod tests {
         assert_eq!(o, Options { silent: true, all_users: Some(false), log, ..Options::default() });
         assert_eq!(parse(r"--folder=C:\x=y").unwrap().folder, Some(r"C:\x=y".into()));
         assert_eq!(parse("--everyone --no-desktop --parent=12").unwrap().parent, Some(12));
+        let all = Conflicts::Remove { settings: true };
+        assert_eq!(parse("--silent --replace-settings").unwrap().conflicts, all);
         for bad in ["--folder=here", "--folder", "--silent=1", "--parent=x", "/VERYSILENT", "x"] {
             assert!(parse(bad).unwrap_err().ends_with(bad), "{bad}");
         }

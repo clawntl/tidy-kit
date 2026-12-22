@@ -7,6 +7,9 @@
 //!   user alone.
 //! - `--folder=<folder>`: where to.
 //! - `--desktop`, `--no-desktop`: with a shortcut on the desktop or without.
+//! - `--replace`: removes programs that cannot stay (`conflicts` in
+//!   `tidy.toml`), `--replace-settings` with their settings. Without them such a
+//!   program is an error.
 //! - `--no-start`: does not start the app.
 //! - `--log=<file>`: writes down what happened.
 //!

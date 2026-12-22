@@ -3,8 +3,10 @@
 use std::fs;
 use std::io::{self, Cursor};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tidy_pack::Value;
 use tidy_pack::setup::{App, FILES};
 use windows_registry::Key;
 
@@ -28,6 +30,19 @@ pub struct Plan {
     /// Nothing but the app is in the folder: all of it goes with the app.
     pub own_folder: bool,
     pub desktop: bool,
+    /// What to do with the programs that cannot stay.
+    pub conflicts: Conflicts,
+}
+
+/// What to do with programs that cannot be there together with the app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Conflicts {
+    /// The user has not agreed to anything.
+    #[default]
+    Keep,
+    Remove {
+        settings: bool,
+    },
 }
 
 /// Where the rest goes, besides the app's folder.
@@ -37,6 +52,8 @@ pub struct Places {
     desktop: PathBuf,
     /// Where the folders with settings are.
     data: Vec<PathBuf>,
+    system32: PathBuf,
+    syswow64: PathBuf,
     /// Tests leave it alone.
     registry: Option<Registry>,
 }
@@ -47,12 +64,27 @@ impl Places {
             start_menu: windows::folder(Folder::StartMenu { all_users })?,
             desktop: windows::folder(Folder::Desktop { all_users })?,
             data: traces::data_folders(all_users),
+            system32: windows::folder(Folder::System)?,
+            syswow64: windows::folder(Folder::SystemX86)?,
             registry: Some(Registry { all_users }),
         })
     }
 
     pub fn has_desktop_link(&self, app: &App) -> bool {
         link(&self.desktop, app).exists()
+    }
+
+    /// The app's files for Windows' own folders: which, and where to.
+    fn system<'a>(&'a self, app: &'a App) -> impl Iterator<Item = (&'a String, PathBuf)> {
+        let to = |list: &'a [String], folder: &'a Path| {
+            list.iter().filter_map(move |f| Some((f, folder.join(Path::new(f).file_name()?))))
+        };
+        to(&app.system32, &self.system32).chain(to(&app.syswow64, &self.syswow64))
+    }
+
+    /// Whether a file is right in one of Windows' own folders.
+    fn is_system(&self, file: &Path) -> bool {
+        file.parent().is_some_and(|f| f == self.system32 || f == self.syswow64) && file.file_name().is_some()
     }
 }
 
@@ -102,6 +134,9 @@ struct Record {
     own_folder: bool,
     /// Relative to the folder.
     files: Vec<String>,
+    /// In Windows' own folders.
+    system: Vec<PathBuf>,
+    values: Vec<Value>,
 }
 
 impl Record {
@@ -121,7 +156,13 @@ fn is_inside(path: &Path) -> bool {
 /// What was installed in this folder, for the uninstaller.
 pub fn installed(folder: &Path) -> Plan {
     let record = Record::of(folder);
-    Plan { all_users: record.all_users, folder: folder.into(), own_folder: record.own_folder, desktop: false }
+    Plan {
+        all_users: record.all_users,
+        folder: folder.into(),
+        own_folder: record.own_folder,
+        desktop: false,
+        conflicts: Conflicts::Keep,
+    }
 }
 
 /// Whether the app has this folder for itself: it is not there yet, or empty,
@@ -207,7 +248,61 @@ fn delete(folder: &Path, files: &[String]) {
     }
 }
 
-/// Installs the app, or updates it. `setup` is the installer's own file, and
+/// Asks the app's programs without a window to end.
+fn quit(app: &App, folder: &Path) {
+    for program in &app.quit {
+        let program = folder.join(program);
+        if program.exists() {
+            // If it does not end, its files are in use, which is dealt with.
+            windows::call(&program, &["--quit".as_ref()], Duration::from_secs(15));
+        }
+    }
+}
+
+/// Removes the programs that cannot stay, with the app's program for that.
+/// Returns whether that needs a restart.
+fn remove_conflicts(remover: &Path, settings: bool) -> Result<bool> {
+    let mut args: Vec<&std::ffi::OsStr> = vec!["--remove".as_ref()];
+    if settings {
+        args.push("--settings".as_ref());
+    }
+    // Several uninstallers of others, one after the other.
+    match windows::call(remover, &args, Duration::from_secs(30 * 60)) {
+        Some(0) => Ok(false),
+        Some(3) => Ok(true),
+        _ => {
+            Err("The other program could not be removed completely. Restart the computer and try again."
+                .into())
+        }
+    }
+}
+
+/// Deletes files in Windows' own folders, those in use when it starts next.
+fn delete_system(files: &[PathBuf], places: &Places) -> Result<()> {
+    for file in files.iter().filter(|f| places.is_system(f) && f.exists()) {
+        if fs::remove_file(file).is_err() {
+            // The name is free at once.
+            let old = free(file, ".old");
+            fs::rename(file, &old).map_err(failed("cannot be deleted", file))?;
+            windows::delete_on_restart(&old)?;
+        }
+    }
+    Ok(())
+}
+
+/// Lets the app's programs take out what they have added for this user.
+pub fn cleanup(app: &App, folder: &Path) -> Result<()> {
+    for program in app.cleanup.iter().map(|p| folder.join(p)).filter(|p| p.exists()) {
+        // Time to answer, if it asks.
+        if windows::call(&program, &["--remove".as_ref()], Duration::from_secs(5 * 60)) != Some(0) {
+            return Err(format!("{} could not take out what it has added to Windows.", program.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Installs the app, or updates it. Returns whether the computer has to be
+/// restarted until all is as it should be. `setup` is the installer's own file, and
 /// becomes the uninstaller. `tell` gets how much is done, from 0 to 1.
 pub fn install(
     app: &App,
@@ -216,14 +311,14 @@ pub fn install(
     plan: &Plan,
     places: &Places,
     tell: &dyn Fn(f32),
-) -> Result<()> {
+) -> Result<bool> {
     let folder = &plan.folder;
     fs::create_dir_all(folder).map_err(failed("cannot be made", folder))?;
     // Everything is unpacked before the first old file goes.
     let new = folder.join(format!(".new-{}", std::process::id()));
-    let result = replace(app, files, setup, plan, &new, tell);
+    let result = replace(app, files, setup, plan, places, &new, tell);
     let _ = fs::remove_dir_all(&new);
-    result?;
+    let restart = result?;
 
     let program = folder.join(app.exe());
     windows::shortcut(&link(&places.start_menu, app), &program)?;
@@ -239,6 +334,12 @@ pub fn install(
         if app.path {
             registry.set_path(folder, true).map_err(failed)?;
         }
+        for value in Record::of(folder).values {
+            registry.put(&value).map_err(failed)?;
+        }
+        for library in &app.register {
+            windows::register(&folder.join(library), true)?;
+        }
     }
     if app.inno.is_some() {
         for file in ["unins000.exe", "unins000.dat", "unins000.msg"] {
@@ -246,11 +347,20 @@ pub fn install(
         }
     }
     tell(1.0);
-    Ok(())
+    Ok(restart)
 }
 
-fn replace(app: &App, files: &[u8], setup: &Path, plan: &Plan, new: &Path, tell: &dyn Fn(f32)) -> Result<()> {
+fn replace(
+    app: &App,
+    files: &[u8],
+    setup: &Path,
+    plan: &Plan,
+    places: &Places,
+    new: &Path,
+    tell: &dyn Fn(f32),
+) -> Result<bool> {
     let folder = &plan.folder;
+    let before = Record::of(folder);
     let damaged = |e: &dyn std::fmt::Display| format!("The installer is damaged. Download it again. ({e})");
     let mut zip = zip::ZipArchive::new(Cursor::new(files)).map_err(|e| damaged(&e))?;
     let mut names = Vec::new();
@@ -277,16 +387,47 @@ fn replace(app: &App, files: &[u8], setup: &Path, plan: &Plan, new: &Path, tell:
     }
     names.push(UNINSTALLER.into());
 
-    let before = Record::of(folder);
-    let mut swap = Swap::default();
-    for name in &names {
-        if let Err(e) = swap.put(&new.join(name), &folder.join(name)) {
-            swap.undo();
-            return Err(e);
+    // Only now: a damaged installer has not removed anything.
+    let mut restart = false;
+    if let (Conflicts::Remove { settings }, Some(remover)) = (plan.conflicts, &app.remover) {
+        restart = remove_conflicts(&new.join(remover), settings)?;
+    }
+    for (_, to) in places.system(app) {
+        if to.exists() && !before.system.contains(&to) {
+            return Err(format!("{} belongs to another program. Remove that program first.", to.display()));
         }
+    }
+    quit(app, folder);
+    let mut swap = Swap::default();
+    let mut put = || -> Result<()> {
+        for (name, to) in places.system(app) {
+            // Next to where it goes: a file cannot be renamed to another drive.
+            let copy = free(&to, ".new");
+            fs::copy(new.join(name), &copy).map_err(failed("cannot be written", &copy))?;
+            swap.put(&copy, &to).inspect_err(|_| drop(fs::remove_file(&copy)))?;
+        }
+        names.iter().try_for_each(|name| swap.put(&new.join(name), &folder.join(name)))
+    };
+    if let Err(e) = put() {
+        swap.undo();
+        return Err(e);
     }
     tell(0.9);
     let in_use = swap.finish();
+    for file in in_use.iter().filter(|f| places.is_system(f)) {
+        // Other programs still have the old one.
+        windows::delete_on_restart(file)?;
+        restart = true;
+    }
+    let system: Vec<PathBuf> = places.system(app).map(|(_, to)| to).collect();
+    let old: Vec<PathBuf> = before.system.into_iter().filter(|f| !system.contains(f)).collect();
+    delete_system(&old, places)?;
+    let place = folder.display().to_string();
+    let values: Vec<Value> =
+        app.values.iter().map(|v| Value { text: v.text.replace("{folder}", &place), ..v.clone() }).collect();
+    if let Some(registry) = places.registry {
+        before.values.iter().filter(|v| !values.contains(v)).for_each(|v| registry.take(v));
+    }
     let gone: Vec<String> = before.files.into_iter().filter(|f| !names.contains(f)).collect();
     delete(folder, &gone);
     // The next version deletes them.
@@ -298,9 +439,12 @@ fn replace(app: &App, files: &[u8], setup: &Path, plan: &Plan, new: &Path, tell:
         all_users: plan.all_users,
         own_folder: plan.own_folder,
         files: names,
+        system,
+        values,
     };
     let file = folder.join(RECORD);
-    tidy_store::write(&file, &record).map_err(failed("cannot be written", &file))
+    tidy_store::write(&file, &record).map_err(failed("cannot be written", &file))?;
+    Ok(restart)
 }
 
 /// Puts the app into Windows' list, and takes the Inno Setup installer out.
@@ -339,6 +483,7 @@ pub fn remove(app: &App, plan: &Plan, places: &Places) -> Result<()> {
     if record.files.is_empty() {
         return Err(format!("{} has no list of what was installed.", folder.display()));
     }
+    quit(app, folder);
     // The program first: if that does not work, nothing is gone yet.
     let program = folder.join(app.exe());
     match fs::remove_file(&program) {
@@ -347,6 +492,12 @@ pub fn remove(app: &App, plan: &Plan, places: &Places) -> Result<()> {
         }
         _ => {}
     }
+    if places.registry.is_some() {
+        for library in app.register.iter().map(|l| folder.join(l)).filter(|l| l.exists()) {
+            windows::register(&library, false)?;
+        }
+    }
+    delete_system(&record.system, places)?;
     record.files.retain(|f| f != UNINSTALLER);
     delete(folder, &record.files);
     if record.own_folder {
@@ -363,6 +514,7 @@ pub fn remove(app: &App, plan: &Plan, places: &Places) -> Result<()> {
     if let Some(registry) = places.registry {
         // Also if this version of the app does not put itself there.
         registry.set_path(folder, false).map_err(|e| format!("PATH cannot be changed: {}", e.message()))?;
+        record.values.iter().for_each(|v| registry.take(v));
         registry.remove(app, folder);
         let _ = registry.main().remove_tree(list_key(&app.id));
     }
@@ -393,7 +545,7 @@ mod tests {
         fn new(name: &str) -> Self {
             let root = std::env::temp_dir().join(format!("tidy-setup-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
-            for folder in ["menu/Startup", "desktop", "Roaming"] {
+            for folder in ["menu/Startup", "desktop", "Roaming", "System32", "SysWOW64"] {
                 fs::create_dir_all(root.join(folder)).unwrap();
             }
             fs::write(root.join("setup.exe"), "setup").unwrap();
@@ -405,24 +557,36 @@ mod tests {
                 ..App::default()
             };
             let folder = root.join("Some App");
-            let plan = Plan { all_users: false, folder, own_folder: true, desktop: true };
+            let plan = Plan {
+                all_users: false,
+                folder,
+                own_folder: true,
+                desktop: true,
+                conflicts: Conflicts::Keep,
+            };
             let places = Places {
                 start_menu: root.join("menu"),
                 desktop: root.join("desktop"),
                 data: vec![root.join("Roaming")],
+                system32: root.join("System32"),
+                syswow64: root.join("SysWOW64"),
                 registry: None,
             };
             Self { root, app, plan, places }
         }
 
         fn install(&self, files: &[(&str, &str)]) -> Result<()> {
+            self.install_as(&self.app, files)
+        }
+
+        fn install_as(&self, app: &App, files: &[(&str, &str)]) -> Result<()> {
             let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
             for (name, text) in files {
                 zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
                 zip.write_all(text.as_bytes()).unwrap();
             }
             let zip = zip.finish().unwrap().into_inner();
-            install(&self.app, &zip, &self.root.join("setup.exe"), &self.plan, &self.places, &|_| ())
+            install(app, &zip, &self.root.join("setup.exe"), &self.plan, &self.places, &|_| ()).map(drop)
         }
 
         /// All files in the app's folder and their text.
@@ -539,6 +703,62 @@ mod tests {
     }
 
     #[test]
+    fn files_for_windows_folders() {
+        let mut t = Test::new("system");
+        t.app.system32 = vec!["x64/a.dll".into(), "x64/b.dll".into()];
+        t.app.syswow64 = vec!["x86/a.dll".into()];
+        let all = [("some-app.exe", "1"), ("x64/a.dll", "64"), ("x64/b.dll", "b"), ("x86/a.dll", "32")];
+        let there = |folder: &str| -> Vec<(String, String)> {
+            let files = fs::read_dir(t.root.join(folder)).unwrap().flatten();
+            let mut all: Vec<_> = files
+                .map(|f| (f.file_name().into_string().unwrap(), fs::read_to_string(f.path()).unwrap()))
+                .collect();
+            all.sort();
+            all
+        };
+        // Another program's file stays as it is, and nothing is installed.
+        let theirs = t.root.join("System32/b.dll");
+        fs::write(&theirs, "theirs").unwrap();
+        let e = t.install(&all).unwrap_err();
+        assert!(e.contains("belongs to another program"), "{e}");
+        assert_eq!((there("System32"), there("SysWOW64")), (texts(&[("b.dll", "theirs")]), vec![]));
+        assert_eq!(t.there(), vec![]);
+        fs::remove_file(&theirs).unwrap();
+
+        t.install(&all).unwrap();
+        assert_eq!(there("System32"), texts(&[("a.dll", "64"), ("b.dll", "b")]));
+        assert_eq!(there("SysWOW64"), texts(&[("a.dll", "32")]));
+        // An update that fails leaves the old ones.
+        let program = t.plan.folder.join("some-app.exe");
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(&program).unwrap();
+        let new = [("some-app.exe", "2"), ("x64/a.dll", "65"), ("x64/b.dll", "c"), ("x86/a.dll", "33")];
+        t.install(&new).unwrap_err();
+        assert_eq!(there("System32"), texts(&[("a.dll", "64"), ("b.dll", "b")]));
+        drop(held);
+        // One that works replaces them, and what it no longer has goes.
+        let smaller = App { system32: vec!["x64/a.dll".into()], ..t.app.clone() };
+        t.install_as(&smaller, &new).unwrap();
+        assert_eq!(there("System32"), texts(&[("a.dll", "65")]));
+        assert_eq!(there("SysWOW64"), texts(&[("a.dll", "33")]));
+        fs::write(&theirs, "theirs").unwrap();
+        remove(&smaller, &t.plan, &t.places).unwrap();
+        assert_eq!((there("System32"), there("SysWOW64")), (texts(&[("b.dll", "theirs")]), vec![]));
+    }
+
+    #[test]
+    fn a_remover_that_fails_stops_the_installation() {
+        let mut t = Test::new("remover");
+        t.app.remover = Some("remover.exe".into());
+        let files = [("some-app.exe", "1"), ("remover.exe", "not a program")];
+        // Not without the user's word.
+        t.install(&files).unwrap();
+        t.plan.conflicts = Conflicts::Remove { settings: false };
+        let e = t.install(&[("some-app.exe", "2"), files[1]]).unwrap_err();
+        assert!(e.contains("could not be removed"), "{e}");
+        assert!(t.there().contains(&("some-app.exe".into(), "1".into())));
+    }
+
+    #[test]
     fn a_running_program_is_replaced() {
         let t = Test::new("running");
         t.install(&[("some-app.exe", "one")]).unwrap();
@@ -570,7 +790,9 @@ mod tests {
         fs::write(&precious, "").unwrap();
         let files =
             vec!["../precious.txt".into(), precious.to_string_lossy().into_owned(), "some-app.exe".into()];
-        tidy_store::write(&t.plan.folder.join(RECORD), &Record { files, ..Record::default() }).unwrap();
+        let system = vec![precious.clone(), t.root.join("System32/../precious.txt")];
+        let record = Record { files, system, ..Record::default() };
+        tidy_store::write(&t.plan.folder.join(RECORD), &record).unwrap();
         remove(&t.app, &t.plan, &t.places).unwrap();
         assert!(precious.exists());
     }

@@ -1,0 +1,31 @@
+# The sample as an app that other programs use: with files in Windows' folders,
+# registry values for them, and a program that has to go first. For CI.
+name = "Tidy System Sample"
+program = "tidy-sample"
+description = "The smallest app with files for other programs"
+publisher = "clawntl"
+homepage = "https://github.com/clawntl/tidy-kit"
+license = "GPL-3.0-only"
+manifest = "../Cargo.toml"
+files = ["x64", "x86"]
+
+[windows]
+id = "TidySystemSample"
+icon = "../packaging/sample.ico"
+all_users = true
+conflicts = ["Tidy Other"]
+remover = "tidy-sample.exe"
+system32 = ["x64/tidy-sample-part.dll"]
+syswow64 = ["x86/tidy-sample-part.dll"]
+quit = ["tidy-sample.exe"]
+cleanup = ["tidy-sample.exe"]
+
+[[windows.values]]
+key = 'Software\TidyVendor\Sample'
+name = "Home"
+text = "{folder}"
+
+[[windows.values]]
+key = 'Software\WOW6432Node\TidyVendor\Sample'
+name = "Version"
+text = "1.0"

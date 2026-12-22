@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use tidy_pack::Value;
 use tidy_pack::setup::App;
 use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE, Type, USERS};
 
@@ -72,6 +73,41 @@ impl Registry {
         Ok(())
     }
 
+    /// Puts a text there for other programs.
+    pub fn put(self, value: &Value) -> windows_registry::Result<()> {
+        self.main().create(&value.key)?.set_string(&value.name, &value.text)
+    }
+
+    /// Takes it out again if it still is what it was, and the keys above it
+    /// that are empty then.
+    pub fn take(self, value: &Value) {
+        let root = self.main();
+        let Ok(key) = open(root, &value.key) else { return };
+        if key.get_string(&value.name).is_ok_and(|text| text == value.text) {
+            let _ = key.remove_value(&value.name);
+        }
+        let mut path = value.key.as_str();
+        while is_apps(path) && open(root, path).is_ok_and(|k| is_empty(&k)) {
+            let _ = root.remove_tree(path);
+            path = path.rsplit_once('\\').map_or("", |(above, _)| above);
+        }
+    }
+
+    /// The name of a program in Windows' list that starts with one of these.
+    pub fn conflict(names: &[String]) -> Option<String> {
+        let lists = [
+            (LOCAL_MACHINE, format!(r"{VERSION}\Uninstall")),
+            (LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall".into()),
+            (CURRENT_USER, format!(r"{VERSION}\Uninstall")),
+        ];
+        lists.iter().find_map(|(root, list)| {
+            let list = root.open(list).ok()?;
+            let mut there =
+                list.keys().ok()?.filter_map(|k| list.open(k).ok()?.get_string("DisplayName").ok());
+            there.find(|there| names.iter().any(|name| there.starts_with(name.as_str())))
+        })
+    }
+
     /// Deletes the app's own keys, and what starts a program in `folder`.
     pub fn remove(self, app: &App, folder: &Path) {
         let inside = |text: &str| is_in(text, folder);
@@ -109,6 +145,13 @@ impl Registry {
 /// With the right to change it.
 fn open(root: &Key, path: &str) -> windows_registry::Result<Key> {
     root.options().read().write().open(path)
+}
+
+/// Whether a key may go when it is empty: not those that Windows has made.
+fn is_apps(path: &str) -> bool {
+    let parts: Vec<String> = path.split('\\').map(str::to_ascii_lowercase).collect();
+    let windows = ["classes", "clsid", "interface", "typelib", "appid", "wow6432node", "microsoft"];
+    parts.len() > 1 && parts[0] == "software" && parts.last().is_some_and(|p| !windows.contains(&p.as_str()))
 }
 
 fn is_empty(key: &Key) -> bool {
@@ -240,6 +283,17 @@ mod tests {
         assert!(!is_in(r"other.exe C:\Programs\App\file", folder));
         assert!(is_person("S-1-5-21-1-2-3-1001") && !is_person("S-1-5-18"));
         assert!(!is_person("S-1-5-21-1-2-3-1001_Classes"));
+    }
+
+    #[test]
+    fn keys_of_windows_stay() {
+        for good in [r"Software\Vendor", r"Software\WOW6432Node\Vendor\x", r"SOFTWARE\Classes\CLSID\{1}"] {
+            assert!(is_apps(good), "{good}");
+        }
+        for bad in ["", "Software", r"Software\WOW6432Node", r"Software\Classes\CLSID", r"System\x"] {
+            assert!(!is_apps(bad), "{bad}");
+        }
+        assert_eq!(Registry::conflict(&["tidy-setup: nothing has this name".into()]), None);
     }
 
     #[test]

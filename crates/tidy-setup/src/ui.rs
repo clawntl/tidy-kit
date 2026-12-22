@@ -11,9 +11,9 @@ use tidy_app::{Shot, Start};
 use tidy_pack::setup::ICON;
 use tidy_ui::Button;
 
-use crate::install::{self, Plan};
+use crate::install::{self, Conflicts, Plan};
 use crate::windows;
-use crate::work::{Job, Stop, Task, default_folder};
+use crate::work::{Job, Stop, Task, blocked, default_folder};
 
 /// Whether the work was done when the window closed.
 #[derive(Debug, Clone, Default)]
@@ -28,6 +28,8 @@ impl Outcome {
 /// Which page is shown.
 #[derive(Debug)]
 enum Step {
+    /// This program has to go first, and the user has to do it.
+    Blocked(String),
     Ask,
     /// It goes on when the app has closed.
     Waiting,
@@ -38,7 +40,8 @@ enum Step {
 
 enum Event {
     Progress(f32),
-    End(Result<(), Stop>),
+    /// Whether the computer has to be restarted.
+    End(Result<bool, Stop>),
 }
 
 struct Window {
@@ -47,6 +50,10 @@ struct Window {
     /// The user has chosen the folder.
     chosen: bool,
     license: bool,
+    /// Windows has to start again until all is as it should be.
+    restart: bool,
+    /// This program goes when the app is installed.
+    replaces: Option<String>,
     step: Step,
     progress: f32,
     events: Option<Receiver<Event>>,
@@ -72,12 +79,20 @@ impl eframe::App for Window {
 
 impl Window {
     fn new(job: Job, plan: Plan, outcome: Outcome) -> Self {
+        let there = job.conflict();
+        let (step, replaces) = match (there, &job.app.remover) {
+            (None, _) => (Step::Ask, None),
+            (Some(there), None) => (Step::Blocked(there), None),
+            (Some(there), Some(_)) => (Step::Ask, Some(there)),
+        };
         Self {
             job,
             plan,
+            replaces,
+            restart: false,
             chosen: false,
             license: false,
-            step: Step::Ask,
+            step,
             progress: 0.0,
             events: None,
             start: true,
@@ -89,6 +104,10 @@ impl Window {
         if self.job.is_running() {
             self.step = Step::Waiting;
             return;
+        }
+        // The page says so, and the user has pressed Install.
+        if self.replaces.is_some() && self.plan.conflicts == Conflicts::Keep {
+            self.plan.conflicts = Conflicts::Remove { settings: false };
         }
         self.step = Step::Working;
         self.progress = 0.0;
@@ -112,7 +131,8 @@ impl Window {
                 Event::End(result) => {
                     self.events = None;
                     self.step = match result {
-                        Ok(()) => {
+                        Ok(restart) => {
+                            self.restart = restart;
                             self.outcome.0.store(true, Ordering::Relaxed);
                             Step::Done
                         }
@@ -144,6 +164,13 @@ impl Window {
             ui.with_layout(right, |ui| self.buttons(ui));
         });
         tidy_ui::page(ui, |ui| match (&self.step, &self.job.task) {
+            (Step::Blocked(why), _) => {
+                tidy_ui::heading(
+                    ui,
+                    &format!("{} cannot be installed yet", self.job.app.name),
+                    &blocked(why),
+                );
+            }
             (Step::Ask, Task::Install { .. }) => self.ask_install(ui),
             (Step::Ask, Task::Remove) => {
                 let title = format!("Remove {}?", self.job.app.name);
@@ -174,14 +201,22 @@ impl Window {
                     Task::Install { .. } => (format!("Installing {}", self.job.app.name), true),
                     Task::Remove => (format!("Removing {}", self.job.app.name), false),
                 };
-                tidy_ui::heading(ui, &title, "This takes a moment.");
+                let hint = match &self.replaces {
+                    Some(there) => format!("{there} is removed first. This can take several minutes."),
+                    None => "This takes a moment.".into(),
+                };
+                tidy_ui::heading(ui, &title, &hint);
                 if installs && !self.plan.all_users {
                     tidy_ui::progress(ui, "Progress", self.progress);
                 }
             }
             (Step::Done, Task::Install { .. }) => {
                 let title = format!("{} is installed", self.job.app.name);
-                tidy_ui::heading(ui, &title, "You find it in the Start menu.");
+                let hint = match self.restart {
+                    true => "Restart the computer before you use it.",
+                    false => "You find it in the Start menu.",
+                };
+                tidy_ui::heading(ui, &title, hint);
                 tidy_ui::card(ui, None, |ui| {
                     let name = format!("Start {} now", self.job.app.name);
                     tidy_ui::row(ui, &name, "", |ui| tidy_ui::switch(ui, &name, &mut self.start));
@@ -199,7 +234,25 @@ impl Window {
         self.show_license(ui);
     }
 
+    /// The program that goes, and whether its settings do.
+    fn ask_replace(&mut self, ui: &mut Ui) {
+        let Some(there) = &self.replaces else { return };
+        tidy_ui::card(ui, None, |ui| {
+            tidy_ui::row(ui, there, "Will be removed first: both cannot be installed", |_| ());
+            let mut settings = self.plan.conflicts == Conflicts::Remove { settings: true };
+            tidy_ui::row(ui, "Delete its settings too", "For all users. This cannot be undone", |ui| {
+                tidy_ui::switch(ui, "Delete its settings too", &mut settings)
+            });
+            self.plan.conflicts = Conflicts::Remove { settings };
+        });
+    }
+
     fn ask_install(&mut self, ui: &mut Ui) {
+        self.ask_install_app(ui);
+        self.ask_replace(ui);
+    }
+
+    fn ask_install_app(&mut self, ui: &mut Ui) {
         let Task::Install { found, .. } = &self.job.task else { return };
         let (app, new) = (&self.job.app.name, &self.job.app.version);
         let Some(found) = found else {
@@ -207,9 +260,13 @@ impl Window {
             tidy_ui::card(ui, None, |ui| {
                 let hint = "Needs an administrator's permission";
                 let before = self.plan.all_users;
-                tidy_ui::row(ui, "For all users of this computer", hint, |ui| {
-                    tidy_ui::switch(ui, "For all users of this computer", &mut self.plan.all_users)
-                });
+                if self.job.app.all_users {
+                    tidy_ui::row(ui, "For all users of this computer", hint, |_| ());
+                } else {
+                    tidy_ui::row(ui, "For all users of this computer", hint, |ui| {
+                        tidy_ui::switch(ui, "For all users of this computer", &mut self.plan.all_users)
+                    });
+                }
                 if before != self.plan.all_users
                     && !self.chosen
                     && let Ok(folder) = default_folder(&self.job.app, self.plan.all_users)
@@ -254,6 +311,12 @@ impl Window {
             false
         };
         match &self.step {
+            Step::Blocked(_) => {
+                if tidy_ui::button(ui, "Check again", Button::Primary).clicked() {
+                    self.step = self.job.conflict().map_or(Step::Ask, Step::Blocked);
+                }
+                close(ui, "Cancel", Button::Normal);
+            }
             Step::Ask => {
                 let name = match &self.job.task {
                     Task::Install { found: None, .. } => "Install",
@@ -334,7 +397,8 @@ mod tests {
         };
         let job = Job { app, task, setup: r"C:\nowhere\setup.exe".into() };
         let folder = r"C:\nowhere\Some App".into();
-        let plan = Plan { all_users: false, folder, own_folder: true, desktop: false };
+        let plan =
+            Plan { all_users: false, folder, own_folder: true, desktop: false, conflicts: Conflicts::Keep };
         let window = Window { step, ..Window::new(job, plan, Outcome::default()) };
         let builder = Harness::builder().with_size([560.0, 420.0]);
         let mut harness = builder.build_ui_state(
@@ -361,6 +425,11 @@ mod tests {
             (install(Some("1")), Step::Ask, ["Update Some App", "Update"]),
             (install(Some("2")), Step::Ask, ["Repair Some App", "Repair"]),
             (Task::Remove, Step::Ask, ["Remove Some App?", "Remove"]),
+            (
+                install(None),
+                Step::Blocked("Other".into()),
+                ["Some App cannot be installed yet", "Check again"],
+            ),
             (install(None), Step::Working, ["Installing Some App", "Cancel"]),
             (install(None), Step::Done, ["Some App is installed", "Finish"]),
             (Task::Remove, Step::Done, ["Some App was removed", "Finish"]),
@@ -371,6 +440,35 @@ mod tests {
                 assert!(window.query_all_by_label(text).next().is_some(), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn another_program_goes() {
+        let mut w = window(install(None), Step::Ask);
+        w.state_mut().replaces = Some("Other 10".into());
+        w.run_steps(3);
+        w.get_by_label("Other 10");
+        assert_eq!(w.state().plan.conflicts, Conflicts::Remove { settings: false });
+        w.get_by_role_and_label(Role::CheckBox, "Delete its settings too").click();
+        w.run_steps(3);
+        assert_eq!(w.state().plan.conflicts, Conflicts::Remove { settings: true });
+    }
+
+    #[test]
+    fn a_restart_is_asked_for() {
+        let mut w = window(install(None), Step::Done);
+        w.state_mut().restart = true;
+        w.run_steps(3);
+        w.get_by_label("Restart the computer before you use it.");
+    }
+
+    #[test]
+    fn for_all_users_only() {
+        let mut w = window(install(None), Step::Ask);
+        w.state_mut().job.app.all_users = true;
+        w.run_steps(3);
+        w.get_by_label("For all users of this computer");
+        assert!(w.query_by_role_and_label(Role::CheckBox, "For all users of this computer").is_none());
     }
 
     #[test]

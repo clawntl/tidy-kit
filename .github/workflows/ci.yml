@@ -39,6 +39,14 @@ jobs:
           name: release-x86_64-pc-windows-msvc
           path: dist
       - run: ./sample/test-setup.ps1 (Get-Item dist/*-setup.exe).FullName
+      # An app with files in Windows' folders, and a program in its way.
+      - run: |
+          rustup toolchain install stable --profile minimal
+          cargo build --release --locked --manifest-path sample/Cargo.toml
+          cargo build --release --locked -p tidy-pack -p tidy-setup
+          target/release/tidy-pack pack x86_64-pc-windows-msvc sample/target/release dist-system target/release/tidy-setup.exe --app sample/system
+          if ($LASTEXITCODE) { exit 1 }
+          ./sample/system/test-setup.ps1 (Get-Item dist-system/*-setup.exe).FullName
 
   sample-debian:
     needs: sample

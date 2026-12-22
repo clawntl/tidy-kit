@@ -97,10 +97,26 @@ The uninstaller leaves nothing: it deletes the app's folder with everything in i
 | `--me`, `--everyone` | who it is for |
 | `--folder=<folder>` | where to |
 | `--desktop`, `--no-desktop` | with a shortcut on the desktop or without |
+| `--replace`, `--replace-settings` | removes programs that cannot stay (`conflicts`), or those with their settings; without them such a program is an error |
 | `--no-start` | does not start the app |
 | `--log=<file>` | writes down what happened |
 
 The exit code is 0 if it worked, 1 if not, 2 if the user said no, and 5 if the app did not close.
+
+Some apps are more than a program in a folder. In `[windows]` of `tidy.toml`, explained in [config.rs](crates/tidy-pack/src/config.rs):
+
+| Key | For |
+|---|---|
+| `all_users` | an app that is always for all users, which the first three below need |
+| `system32`, `syswow64` | libraries that other programs look for in Windows' folders; a file of another program is never replaced |
+| `register` | COM libraries, registered with `regsvr32` |
+| `remover` | a program that removes the `conflicts`, if the user agrees; the window says so before anything happens |
+| `conflicts` | programs that cannot be there at the same time |
+| `values` | registry values that other programs look for |
+| `quit` | programs without a window, called with `--quit` before their files are replaced |
+| `cleanup` | programs called with `--remove` as the user before the app is removed |
+
+The uninstaller takes all of that out again. A library that is in use is replaced at once, and the old one is deleted when Windows starts the next time.
 
 An app that had an Inno Setup installer can change over: put its `AppId` into `tidy.toml` as `inno`. The new installer then updates that installation in its folder and takes the old entry out of Windows' list. The app's older versions call it with Inno Setup's options, which it does not know: users of those have to start the new installer once themselves.
 

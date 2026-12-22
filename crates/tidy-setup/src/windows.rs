@@ -5,8 +5,10 @@
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
     IPersistFile,
@@ -21,7 +23,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows::Win32::UI::Shell::{
     FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_ProgramFiles,
-    FOLDERID_Programs, FOLDERID_PublicDesktop, FOLDERID_RoamingAppData, FOLDERID_System,
+    FOLDERID_Programs, FOLDERID_PublicDesktop, FOLDERID_RoamingAppData, FOLDERID_System, FOLDERID_SystemX86,
     FOLDERID_UserProgramFiles, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
     IShellLinkW, IsUserAnAdmin, KF_FLAG_DONT_VERIFY, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
     SHGetKnownFolderPath, SIGDN_FILESYSPATH, ShellExecuteExW, ShellLink,
@@ -72,6 +74,8 @@ pub enum Folder {
     /// `%LOCALAPPDATA%` of the user.
     Local,
     System,
+    /// Of 32-bit programs.
+    SystemX86,
 }
 
 pub fn folder(which: Folder) -> Result<PathBuf, String> {
@@ -85,6 +89,7 @@ pub fn folder(which: Folder) -> Result<PathBuf, String> {
         Folder::Roaming => FOLDERID_RoamingAppData,
         Folder::Local => FOLDERID_LocalAppData,
         Folder::System => FOLDERID_System,
+        Folder::SystemX86 => FOLDERID_SystemX86,
     };
     // SAFETY: the text ends with a zero, and is freed after it was copied.
     unsafe {
@@ -192,6 +197,57 @@ pub fn start(program: &Path) {
     }
 }
 
+/// Lets Windows delete a file that is in use when the computer starts the next
+/// time. Only an administrator can.
+pub fn delete_on_restart(file: &Path) -> Result<(), String> {
+    let name = HSTRING::from(file);
+    // SAFETY: the name ends with a zero; no new name means deleting.
+    unsafe { MoveFileExW(&name, None, MOVEFILE_DELAY_UNTIL_REBOOT) }
+        .map_err(|e| format!("{} cannot be deleted: {}", file.display(), e.message()))
+}
+
+/// Runs a program without a window, and waits until it ends, but not longer
+/// than `most`. Returns its exit code.
+pub fn call(program: &Path, args: &[&std::ffi::OsStr], most: Duration) -> Option<i32> {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let started = Instant::now();
+    let Ok(mut child) = Command::new(program).args(args).creation_flags(CREATE_NO_WINDOW).spawn() else {
+        return None;
+    };
+    while started.elapsed() < most {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.code(),
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    None
+}
+
+/// Enters a COM library into the registry, or takes it out. This is for the
+/// computer: only an administrator can.
+pub fn register(library: &Path, there: bool) -> Result<(), String> {
+    let data = std::fs::read(library).map_err(|e| format!("{} cannot be read: {e}", library.display()))?;
+    let system = folder(if is_32_bit(&data) { Folder::SystemX86 } else { Folder::System })?;
+    let mut args: Vec<&std::ffi::OsStr> = vec!["/s".as_ref()];
+    if !there {
+        args.push("/u".as_ref());
+    }
+    args.push(library.as_os_str());
+    match call(&system.join("regsvr32.exe"), &args, Duration::from_secs(60)) {
+        Some(0) => Ok(()),
+        _ => Err(format!("{} cannot be registered in Windows.", library.display())),
+    }
+}
+
+/// Whether a program or library is for 32-bit processors.
+fn is_32_bit(data: &[u8]) -> bool {
+    const I386: [u8; 2] = [0x4C, 0x01];
+    let header = data.get(0x3C..0x40).and_then(|b| b.try_into().ok()).map_or(0, u32::from_le_bytes) as usize;
+    data.get(header..).is_some_and(|h| h.starts_with(b"PE\0\0") && h.get(4..6) == Some(&I386))
+}
+
 pub fn message_error(title: &str, text: &str) {
     let (title, text) = (HSTRING::from(title), HSTRING::from(text));
     // SAFETY: both texts end with a zero.
@@ -259,6 +315,24 @@ mod tests {
     fn arguments_are_quoted() {
         let args = ["--everyone", r"--folder=C:\Program Files\X\", r"--folder=C:\X\"].map(String::from);
         assert_eq!(command_line(&args), r#"--everyone "--folder=C:\Program Files\X" --folder=C:\X\"#);
+    }
+
+    #[test]
+    fn processors() {
+        let this = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        assert_eq!(is_32_bit(&this), cfg!(target_pointer_width = "32"));
+        let shell = folder(Folder::SystemX86).unwrap().join("regsvr32.exe");
+        assert!(is_32_bit(&std::fs::read(shell).unwrap()));
+        assert!(!is_32_bit(b"") && !is_32_bit(&[0xFF; 64]));
+    }
+
+    #[test]
+    fn programs_are_waited_for() {
+        let cmd = folder(Folder::System).unwrap().join("cmd.exe");
+        let run = |line: &str, most| call(&cmd, &["/c".as_ref(), line.as_ref()], Duration::from_millis(most));
+        assert_eq!((run("exit 0", 20_000), run("exit 3", 20_000)), (Some(0), Some(3)));
+        assert_eq!(run("ping -n 20 127.0.0.1 >nul", 200), None);
+        assert_eq!(call(Path::new(r"C:\nowhere\x.exe"), &[], Duration::ZERO), None);
     }
 
     #[test]
