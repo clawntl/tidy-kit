@@ -252,3 +252,27 @@ fn a_dialog_waits_and_closes() {
     w.run();
     assert_eq!(*w.state(), (false, 1));
 }
+
+#[test]
+fn what_appears_works_at_once() {
+    let mut w = window((0, 0), |ui, (page, clicks)| {
+        if tidy_ui::button(ui, "Next", tidy_ui::Button::Normal).clicked() {
+            *page += 1;
+        }
+        let shown = *page;
+        tidy_ui::appear(ui, "page", shown, |ui| {
+            if tidy_ui::button(ui, "Press", tidy_ui::Button::Primary).clicked() {
+                *clicks += 1;
+            }
+        });
+    });
+    w.run();
+    let before = w.get_by_label("Press").rect();
+    w.get_by_label("Next").click();
+    w.step();
+    w.get_by_label("Press").click();
+    w.step();
+    w.step();
+    assert_eq!(*w.state(), (1, 1));
+    assert_eq!(w.get_by_label("Press").rect(), before);
+}

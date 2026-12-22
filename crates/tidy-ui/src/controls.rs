@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use egui::{Popup, PopupCloseBehavior, Rect, Response, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use tidy_theme::{Theme, regular, semibold, size};
 
-use crate::{Icon, Row, faded, focus_ring, hand, icon, list_row, paint_line, plate, width_of};
+use crate::{Icon, Row, faded, focus_ring, glow, hand, icon, list_row, paint_line, plate, width_of};
 
 /// How much a button stands out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -53,13 +53,14 @@ fn any_button(ui: &mut Ui, icon: Option<Icon>, text: &str, kind: Button, width: 
     let (rect, response) = ui.allocate_exact_size(vec2(width, size::CONTROL), Sense::click());
     let pressed = response.is_pointer_button_down_on();
     let on = response.hovered() && ui.is_enabled();
+    let on = glow(ui, &response, "hover", on);
+    let clear = egui::Color32::TRANSPARENT;
     let (fill, ink) = match kind {
-        Button::Primary if on => (t.primary_hover, t.on_primary),
-        Button::Primary => (t.primary, t.on_primary),
-        Button::Normal if on => (t.hover, t.text),
-        Button::Normal => (t.control, t.text),
-        Button::Quiet if on => (t.control.gamma_multiply(0.5), t.text),
-        Button::Quiet => (egui::Color32::TRANSPARENT, t.dim),
+        Button::Primary => (t.primary.lerp_to_gamma(t.primary_hover, on), t.on_primary),
+        Button::Normal => (t.control.lerp_to_gamma(t.hover, on), t.text),
+        Button::Quiet => {
+            (clear.lerp_to_gamma(t.control.gamma_multiply(0.5), on), t.dim.lerp_to_gamma(t.text, on))
+        }
     };
     // Pressed in, it has no shadow.
     if kind == Button::Quiet || pressed {
@@ -154,11 +155,8 @@ pub fn segments<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T,
     }
     for (i, (part, response, text)) in parts.into_iter().enumerate() {
         let on = chosen == Some(i);
-        let ink = match on {
-            true => t.accent,
-            false if response.hovered() => t.text,
-            false => t.dim,
-        };
+        let calm = t.dim.lerp_to_gamma(t.text, glow(ui, &response, "hover", response.hovered()));
+        let ink = calm.lerp_to_gamma(t.accent, glow(ui, &response, "on", on));
         let room = part.width() - 8.0;
         let text_width = width_of(ui, text, font.clone()).min(room) + 1.0;
         let inner = Rect::from_center_size(part.center(), vec2(text_width, part.height()));
@@ -440,7 +438,10 @@ fn opener(ui: &mut Ui, name: &str, shown: &str, icon: Option<Icon>, width: f32) 
     paint_line(ui, text, shown, regular(size::BODY), ink);
     let at = pos2(rect.right() - 14.0, rect.center().y);
     let line = Stroke::new(1.6, faded(ui, if response.hovered() { t.text } else { t.dim }));
-    let arrow = vec![at + vec2(-4.0, -2.0), at + vec2(0.0, 2.0), at + vec2(4.0, -2.0)];
+    // Points up while the list is open.
+    let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
+    let y = 2.0 - 4.0 * glow(ui, &response, "open", open);
+    let arrow = vec![at + vec2(-4.0, -y), at + vec2(0.0, y), at + vec2(4.0, -y)];
     ui.painter().line(arrow, line);
     focus_ring(ui, &response, rect, f32::from(size::RADIUS));
     hand(ui, &response);

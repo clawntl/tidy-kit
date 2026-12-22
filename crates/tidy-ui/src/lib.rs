@@ -23,6 +23,7 @@
 mod controls;
 mod icon;
 mod list;
+mod motion;
 mod page;
 
 pub use controls::{
@@ -31,6 +32,7 @@ pub use controls::{
 };
 pub use icon::{Glyph, Icon};
 pub use list::{Row, group, list, list_row};
+pub use motion::appear;
 pub use page::{
     Status, badge, beside, caption, card, columns, dialog, error, field, footer, groove, heading,
     heading_with, note, page, picture_row, progress, row, rule, sidebar, stage, status, status_bar, title,
@@ -74,6 +76,11 @@ fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
         let stroke = Stroke::new(2.0, Theme::of(ui.ctx()).accent);
         ui.painter().rect_stroke(rect.expand(2.0), radius + 2.0, stroke, StrokeKind::Outside);
     }
+}
+
+/// Goes to 1 while `on`, and back to 0: for a highlight that does not jump.
+fn glow(ui: &Ui, response: &Response, name: &str, on: bool) -> f32 {
+    ui.ctx().animate_bool(response.id.with(name), on)
 }
 
 fn hand(ui: &Ui, response: &Response) {

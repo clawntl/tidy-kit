@@ -4,7 +4,8 @@
 
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    FindWindowW, IsIconic, SPI_GETCLIENTAREAANIMATION, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    SystemParametersInfoW,
 };
 
 fn wide(text: &str) -> Vec<u16> {
@@ -16,6 +17,14 @@ pub fn hold(name: &str) {
     let name = wide(name);
     // SAFETY: `name` ends with a zero; no security attributes are allowed.
     unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+}
+
+/// "Animation effects" in Windows' settings.
+pub fn animations() -> bool {
+    let mut on = 1_i32;
+    // SAFETY: this query writes one BOOL, to a variable that outlives the call.
+    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+    on != 0
 }
 
 pub fn show_window(title: &str) -> bool {

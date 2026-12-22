@@ -3,7 +3,7 @@
 use egui::{Frame, InnerResponse, Margin, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use tidy_theme::{Theme, regular, semibold, size};
 
-use crate::{Icon, faded, focus_ring, hand, icon, paint_line, plate, width_of};
+use crate::{Icon, faded, focus_ring, glow, hand, icon, paint_line, plate, width_of};
 
 /// Where the second column starts.
 const DETAIL: f32 = 66.0;
@@ -30,12 +30,15 @@ pub fn list_row(ui: &mut Ui, row: Row) -> Response {
     let t = Theme::of(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), size::ROW), Sense::click());
     let on = row.selected;
+    let chosen = glow(ui, &response, "on", on);
+    let hover = glow(ui, &response, "hover", response.hovered() || response.has_focus());
     if on {
-        plate(ui, rect, size::RADIUS, t.plate);
-    } else if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(rect, size::RADIUS, t.plate.gamma_multiply(0.45));
+        plate(ui, rect, size::RADIUS, t.plate.gamma_multiply(chosen.max(0.45 * hover)));
+    } else {
+        let fill = t.plate.gamma_multiply(chosen.max(0.45 * hover));
+        ui.painter().rect_filled(rect, size::RADIUS, fill);
     }
-    let ink = faded(ui, if on { t.accent } else { t.text });
+    let ink = faded(ui, t.text.lerp_to_gamma(t.accent, chosen));
     let mut end = rect.right() - 10.0;
     if row.changed {
         ui.painter().circle_filled(pos2(end - 3.0, rect.center().y), 3.0, t.accent);

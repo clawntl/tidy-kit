@@ -6,6 +6,7 @@ use egui::{
 };
 use tidy_theme::{Theme, regular, semibold, size};
 
+use crate::motion::{TIME, moves};
 use crate::{faded, paint_line};
 
 /// The panel with the list of pages, at the left edge.
@@ -183,7 +184,7 @@ pub fn stage(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card:
 
 /// A picture that fills the rest of the page, with a card of this width at its
 /// right. The card is as high as what is in it, with its middle next to that of
-/// the picture, and scrolls if there is more than fits. `picture` gets the part
+/// the picture, glides to a new height, and scrolls if there is more than fits. `picture` gets the part
 /// at the left.
 pub fn beside(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card: impl FnOnce(&mut Ui)) {
     const GAP: f32 = 28.0;
@@ -198,23 +199,35 @@ pub fn beside(ui: &mut Ui, width: f32, picture: impl FnOnce(&mut Ui, Rect), card
     picture(back, left);
 
     let id = ui.scope_id().with("tidy-beside");
-    let height: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(area.height());
-    // Room for all of it also if it is higher now than it was.
+    let known: Option<f32> = ui.ctx().data(|d| d.get_temp(id));
+    let height = match known {
+        Some(height) if moves(ui) => ui.ctx().animate_value_with_time(id, height, TIME),
+        _ => known.unwrap_or(area.height()),
+    };
+    let frame = t.glass_frame().inner_margin(PADDING);
+    let around = frame.total_margin().sum();
     let corner = egui::pos2(split, area.center().y - height / 2.0);
-    let place = Rect::from_min_size(corner, vec2(area.right() - split, area.height()));
-    let front = &mut ui.new_child(egui::UiBuilder::new().id_salt("card").max_rect(place));
-    let shown = t.glass_frame().inner_margin(PADDING).show(front, |ui| {
+    let place = Rect::from_min_size(corner, vec2(area.right() - split, height));
+    let inside = place - frame.total_margin();
+    ui.painter().add(frame.paint(inside));
+    // Room for all of it also if it is higher now than it was.
+    let room = Rect::from_min_size(inside.min, vec2(inside.width(), area.height() - around.y));
+    let front = &mut ui.new_child(egui::UiBuilder::new().id_salt("card").max_rect(room));
+    if known.is_some_and(|known| (known - height).abs() > 0.5) {
+        front.shrink_clip_rect(place);
+    }
+    let shown = egui::ScrollArea::vertical().max_height(room.height()).show(front, |ui| {
         ui.set_width(ui.available_width());
-        let height = area.height() - PADDING.sum().y - 2.0;
-        egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            card(ui);
-        });
+        card(ui);
     });
-    let now = shown.response.rect.height();
-    if (now - height).abs() > 0.5 {
+    let now = shown.content_size.y.min(room.height()) + around.y;
+    if known.is_none_or(|known| (now - known).abs() > 0.5) {
         ui.ctx().data_mut(|d| d.insert_temp(id, now));
-        ui.ctx().request_discard("the card beside a picture has another height");
+        if known.is_some() && moves(ui) {
+            ui.ctx().request_repaint();
+        } else {
+            ui.ctx().request_discard("the card beside a picture has another height");
+        }
     }
     ui.advance_cursor_after_rect(area);
 }

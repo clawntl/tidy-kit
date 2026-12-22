@@ -29,6 +29,7 @@ Keep to these rules; the owner chose them:
 - Many settings of the same kind are one calm line each (`picture_row` with `level`): no box around each value, and rare choices as an `icon_toggle`.
 - What is connected or running goes into the `status_bar` along the bottom of the window. Green (`good`) is only for its dots.
 - Handles of sliders and switches are round. The dark theme is dark grey, not black.
+- Movement is short and quiet (`motion.rs`, 0.16 s at most) and never has to be waited for: new content fades in (`appear`), a card glides to its new height, highlights fade. What did not change stays still. All of it stops when `animation_time` is zero, which `tidy-app` sets when animations are off in Windows, and for `--screenshot`.
 - Texts are short, plain and professional: "Other applications", "System"; not "Everything else", "Like Windows".
 
 ## Rules for the code

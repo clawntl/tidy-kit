@@ -162,6 +162,14 @@ impl Start {
             options,
             Box::new(move |cc| {
                 let app = make(cc);
+                #[cfg(windows)]
+                let still = !windows::animations();
+                #[cfg(not(windows))]
+                let still = false;
+                // A picture shows how things end.
+                if still || self.shot.is_some() {
+                    cc.egui_ctx.all_styles_mut(|s| s.animation_time = 0.0);
+                }
                 Ok(match self.shot {
                     Some(shot) => Box::new(Shooting::new(app, shot)),
                     None => app,
