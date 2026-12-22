@@ -22,6 +22,7 @@ jobs:
       contents: write
     with:
       directory: sample
+      macos: false
       kit: ${{ github.sha }}
 
   # Installs it, as the app's updater does, and removes it again.
@@ -80,33 +81,13 @@ jobs:
           pacman -R --noconfirm tidy-sample
           test ! -e /usr/bin/tidy-sample
 
-  sample-macos:
-    needs: sample
-    runs-on: macos-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-aarch64-apple-darwin
-          path: dist
-      - run: |
-          ditto -x -k dist/*.zip out
-          app="$(echo out/*/"Tidy Sample.app")"
-          codesign --verify --deep --strict "$app"
-          plutil -lint "$app/Contents/Info.plist"
-          test "$("$app/Contents/MacOS/tidy-sample")" = 1.0.0
-
   # The updater does something else on each system.
   updater:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal -c clippy
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev
+      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev
       - run: cargo clippy -p tidy-update -p tidy-store -p tidy-app -p tidy-pack --all-targets -- -D warnings
       - run: cargo test -p tidy-update -p tidy-store -p tidy-app -p tidy-pack
 

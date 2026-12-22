@@ -1,0 +1,39 @@
+name: macos
+# Apart from the other tests, so that they do not wait for a Mac.
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  sample:
+    uses: ./.github/workflows/app.yml
+    permissions:
+      contents: write
+    with:
+      directory: sample
+      kit: ${{ github.sha }}
+
+  sample-macos:
+    needs: sample
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-aarch64-apple-darwin
+          path: dist
+      - run: |
+          ditto -x -k dist/*.zip out
+          app="$(echo out/*/"Tidy Sample.app")"
+          codesign --verify --deep --strict "$app"
+          plutil -lint "$app/Contents/Info.plist"
+          test "$("$app/Contents/MacOS/tidy-sample")" = 1.0.0
+
+  updater:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal -c clippy
+      - run: cargo clippy -p tidy-update -p tidy-store -p tidy-app -p tidy-pack --all-targets -- -D warnings
+      - run: cargo test -p tidy-update -p tidy-store -p tidy-app -p tidy-pack
