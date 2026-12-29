@@ -17,8 +17,10 @@ const TILE: f32 = 46.0;
 const NAME: f32 = 24.0;
 /// Width of the part of a tile with the arrow.
 const MORE: f32 = 30.0;
-/// The column with a dot for each page.
+/// The line with a dot for each page.
 const DOTS: f32 = 14.0;
+/// Tiles on one page.
+const PAGE: usize = COLUMNS * ROWS;
 
 /// What the arrow of a [`Tile`] is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -59,45 +61,305 @@ pub enum Pressed {
     More(usize),
 }
 
-/// Tiles in rows of three. More than two rows are on several pages, with dots
-/// at the right to change between them; the mouse wheel does it too.
+/// Tiles in rows of three; a row that is not full is in the middle. More than two rows are on several pages next to each
+/// other: the mouse wheel, pulling them sideways or the dots below go there.
 pub fn tiles(ui: &mut Ui, id: &str, tiles: &[Tile]) -> Option<Pressed> {
-    let mut pressed = None;
-    let per_page = COLUMNS * ROWS;
-    let pages = tiles.len().div_ceil(per_page).max(1);
     let key = ui.scope_id().with(("tidy-tiles", id));
-    let mut page = ui.data(|d| d.get_temp::<usize>(key)).unwrap_or(0).min(pages - 1);
-    let rows = if pages > 1 { ROWS } else { tiles.len().div_ceil(COLUMNS) };
-    let height = rows as f32 * (TILE + NAME);
-    let (all, whole) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    // Into the margin, so that the tiles stay as wide as what is below them.
-    let room = if pages > 1 { all.with_max_x(all.right() - DOTS) } else { all };
+    let (all, whole, pages) = place(ui, tiles.len());
+    let at = turn(ui, key, all, &whole, pages, true);
+    let mut pressed = None;
+    for (i, tile) in tiles.iter().enumerate() {
+        let rect = slot(all, i, tiles.len()).translate(vec2(-at * (all.width() + GAP), 0.0));
+        if let Some(mut ui) = inside(ui, all, rect, i) {
+            if tile.disabled {
+                ui.disable();
+            }
+            pressed = one(&mut ui, rect, *tile, i, whole.id.with(i)).or(pressed);
+        }
+    }
+    pressed
+}
+
+/// What was done to tiles in [`edit_tiles`], by their numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edit {
+    /// The first one goes to the place of the second one, and those between
+    /// them make room.
+    Move(usize, usize),
+    /// It is taken away.
+    Remove(usize),
+}
+
+/// The same tiles, to be arranged: they are dragged to another place, also on
+/// the next page, and each has a button that removes it. With the keyboard, the
+/// arrows and Delete do the same. What it gives has to be done at once. The
+/// tiles are told apart by `label`, or else `name`.
+pub fn edit_tiles(ui: &mut Ui, id: &str, tiles: &[Tile]) -> Option<Edit> {
+    /// Waiting at the edge this long turns the page.
+    const WAIT: f64 = 0.45;
+    const SLIDE: f32 = 0.12;
+    let key = ui.scope_id().with(("tidy-edit-tiles", id));
+    let (held_key, len_key, turned_key) = (key.with("held"), key.with("len"), key.with("turned"));
+    let (all, whole, pages) = place(ui, tiles.len());
+    // A new one is at the end.
+    let before = ui.data_mut(|d| d.get_temp::<usize>(len_key).replace(tiles.len()));
+    ui.data_mut(|d| d.insert_temp(len_key, tiles.len()));
+    if before.is_some_and(|n| n < tiles.len()) {
+        ui.data_mut(|d| d.insert_temp(key, pages - 1));
+    }
+    let at = turn(ui, key, all, &whole, pages, false);
+    let shift = vec2(-at * (all.width() + GAP), 0.0);
+    let mut edit = None;
+
+    let mut held = ui.data(|d| d.get_temp::<(usize, egui::Vec2)>(held_key));
+    if whole.drag_started() {
+        let from = ui.input(|i| i.pointer.press_origin());
+        held = from.and_then(|p| {
+            let at = |i| slot(all, i, tiles.len()).translate(shift);
+            let i = (0..tiles.len()).find(|i| at(*i).contains(p))?;
+            (!badge(at(i)).contains(p)).then(|| (i, at(i).min - p))
+        });
+    }
+    // Also where it is let go, which may be further than it was a moment ago.
+    let pointer = ui.input(|i| i.pointer.interact_pos()).filter(|_| whole.dragged() || whole.drag_stopped());
+    match (&mut held, pointer) {
+        (Some((i, _)), Some(p)) if *i < tiles.len() => {
+            let mut page = ui.data(|d| d.get_temp::<usize>(key)).unwrap_or(0).min(pages - 1);
+            let now = ui.input(|i| i.time);
+            let way = if p.x > all.right() - 12.0 {
+                1
+            } else if p.x < all.left() + 12.0 {
+                -1
+            } else {
+                0
+            };
+            let since = ui.data(|d| d.get_temp::<f64>(turned_key)).filter(|_| way != 0).unwrap_or(now);
+            ui.data_mut(|d| d.insert_temp(turned_key, since));
+            if way == 0 {
+                ui.data_mut(|d| d.remove::<f64>(turned_key));
+            } else if now - since > WAIT {
+                page = page.saturating_add_signed(way).min(pages - 1);
+                ui.data_mut(|d| {
+                    d.insert_temp(key, page);
+                    d.insert_temp(turned_key, now);
+                });
+            }
+            // The nearest place on this page.
+            let shift = vec2(page as f32 * (all.width() + GAP), 0.0);
+            let far = |i: &usize| slot(all, *i, tiles.len()).translate(-shift).center().distance_sq(p);
+            let on_page = page * PAGE..((page + 1) * PAGE).min(tiles.len());
+            let to = on_page.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(*i);
+            if to != *i {
+                edit = Some(Edit::Move(*i, to));
+            }
+            ui.ctx().request_repaint();
+        }
+        _ => held = None,
+    }
+
+    let lifted = held.map(|h| h.0);
+    let order = (0..tiles.len()).filter(|i| Some(*i) != lifted).chain(lifted);
+    for i in order {
+        let tile = &tiles[i];
+        let name = if tile.label.is_empty() { tile.name } else { tile.label };
+        let id = key.with(("tile", name));
+        let rest = slot(all, i, tiles.len());
+        let mut rect = match (held, pointer) {
+            (Some((h, grip)), Some(p)) if h == i => Rect::from_min_size(p + grip, rest.size()),
+            _ => {
+                let x = ui.ctx().animate_value_with_time(id.with("x"), rest.left() - all.left(), SLIDE);
+                let y = ui.ctx().animate_value_with_time(id.with("y"), rest.top() - all.top(), SLIDE);
+                Rect::from_min_size(all.min + vec2(x, y) + shift, rest.size())
+            }
+        };
+        if lifted == Some(i) {
+            rect = rect.translate(vec2(0.0, -2.0));
+        }
+        let Some(mut ui) = inside(ui, all, rect, name) else { continue };
+        let response = ui.interact(rect, id, Sense::focusable_noninteractive());
+        response.widget_info(|| WidgetInfo::labeled(Role::ListItem, true, name));
+        let t = Theme::of(ui.ctx());
+        plate(&ui, rect, size::GROOVE_RADIUS, if lifted == Some(i) { t.hover } else { t.control });
+        inner(&ui, rect.center(), tile, t.text);
+        below(&ui, rect, tile.name);
+        focus_ring(&ui, &response, rect, f32::from(size::GROOVE_RADIUS));
+        if response.has_focus() {
+            let keys =
+                egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+            ui.memory_mut(|m| m.set_focus_lock_filter(id, keys));
+            let pressed = |key| ui.input(|i| i.key_pressed(key));
+            let last = tiles.len() - 1;
+            let to = if pressed(egui::Key::ArrowRight) {
+                i + 1
+            } else if pressed(egui::Key::ArrowLeft) {
+                i.saturating_sub(1)
+            } else if pressed(egui::Key::ArrowDown) {
+                i + COLUMNS
+            } else if pressed(egui::Key::ArrowUp) {
+                i.checked_sub(COLUMNS).unwrap_or(i)
+            } else {
+                i
+            };
+            if pressed(egui::Key::Delete) {
+                edit = Some(Edit::Remove(i));
+            } else if to != i && to <= last {
+                edit = Some(Edit::Move(i, to));
+                ui.data_mut(|d| d.insert_temp(key, to / PAGE));
+            }
+        }
+        if lifted.is_none() {
+            if whole.contains_pointer()
+                && rect.contains(ui.input(|i| i.pointer.hover_pos()).unwrap_or_default())
+            {
+                ui.set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            if remove(&mut ui, rect, id, name) {
+                edit = Some(Edit::Remove(i));
+            }
+        }
+    }
+    if let (Some(Edit::Move(_, to)), Some((i, _))) = (edit, &mut held) {
+        *i = to;
+    }
+    let held = held.filter(|_| !whole.drag_stopped());
+    ui.data_mut(|d| match held {
+        Some(h) => {
+            d.insert_temp(held_key, h);
+        }
+        None => d.remove::<(usize, egui::Vec2)>(held_key),
+    });
+    edit
+}
+
+/// Where the button on a tile is that takes it away.
+fn badge(tile: Rect) -> Rect {
+    Rect::from_center_size(tile.right_top() + vec2(-11.0, 11.0), vec2(22.0, 22.0))
+}
+
+/// That button.
+fn remove(ui: &mut Ui, rect: Rect, id: egui::Id, name: &str) -> bool {
+    let t = Theme::of(ui.ctx());
+    let at = badge(rect).center();
+    let response = ui.interact(badge(rect), id.with("remove"), Sense::click());
+    let over = glow(ui, &response, "hover", response.hovered());
+    ui.painter().circle_filled(at, 8.0, t.groove.lerp_to_gamma(t.plate, over));
+    let ends = [at - vec2(3.5, 0.0), at + vec2(3.5, 0.0)];
+    ui.painter().line_segment(ends, Stroke::new(1.6, t.text));
+    focus_ring(ui, &response, Rect::from_center_size(at, vec2(16.0, 16.0)), 8.0);
+    hand(ui, &response);
+    let name = format!("Remove {name}");
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    response.clicked()
+}
+
+/// Makes room for so many tiles. Gives where they are, and how many pages.
+fn place(ui: &mut Ui, count: usize) -> (Rect, Response, usize) {
+    let pages = count.div_ceil(PAGE).max(1);
+    let rows = if pages > 1 { ROWS } else { count.div_ceil(COLUMNS) };
+    let height = rows as f32 * (TILE + NAME) + if pages > 1 { DOTS } else { 0.0 };
+    // Not for the keyboard: there are the dots.
+    let (all, whole) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::DRAG);
+    (all, whole, pages)
+}
+
+/// Where a tile of so many is while the first page shows. A row that is not full
+/// is in the middle.
+fn slot(all: Rect, i: usize, count: usize) -> Rect {
+    let width = (all.width() - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
+    let (page, place) = (i / PAGE, i % PAGE);
+    let free = COLUMNS - (count - (i - i % COLUMNS)).min(COLUMNS);
+    let column = (place % COLUMNS) as f32 + free as f32 / 2.0;
+    let x = page as f32 * (all.width() + GAP) + column * (width + GAP);
+    let y = (place / COLUMNS) as f32 * (TILE + NAME);
+    Rect::from_min_size(all.min + vec2(x, y), vec2(width, TILE))
+}
+
+/// For what is in `rect`, if that is to be seen: only what is in `all` is.
+fn inside(ui: &mut Ui, all: Rect, rect: Rect, id: impl std::hash::Hash + std::fmt::Debug) -> Option<Ui> {
+    // Not less than the tiles' shadows, and not into the next page.
+    let seen = all.expand2(vec2(GAP - 2.0, 6.0));
+    if rect.right() <= all.left() + 1.0 || rect.left() >= all.right() - 1.0 {
+        return None;
+    }
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("tile", id)));
+    ui.set_clip_rect(seen.intersect(ui.clip_rect()));
+    Some(ui)
+}
+
+/// Turns the pages. Gives which one shows, with a part while it slides. With
+/// `pull`, they can be pulled.
+fn turn(ui: &mut Ui, key: egui::Id, all: Rect, whole: &Response, pages: usize, pull: bool) -> f32 {
+    /// How far to pull for the next one, of its width.
+    const FAR: f32 = 0.15;
+    let shown_key = key.with("shown");
+    let last = pages - 1;
+    let mut page = ui.data(|d| d.get_temp::<usize>(key)).unwrap_or(0).min(last);
+    let mut shown = ui.data(|d| d.get_temp::<f32>(shown_key)).unwrap_or(page as f32);
     if pages > 1 {
         if whole.contains_pointer() {
-            let wheel = ui.input(|i| i.smooth_scroll_delta().y);
+            let wheel = ui.input(|i| i.smooth_scroll_delta());
+            let wheel = if wheel.x.abs() > wheel.y.abs() { wheel.x } else { wheel.y };
             // Once for each turn of the wheel, not for each step of its glide.
             let ready = ui.data(|d| d.get_temp::<bool>(key.with("ready"))).unwrap_or(true);
             if ready && wheel.abs() > 1.0 {
-                page = if wheel < 0.0 { (page + 1).min(pages - 1) } else { page.saturating_sub(1) };
+                page = if wheel < 0.0 { (page + 1).min(last) } else { page.saturating_sub(1) };
             }
             ui.data_mut(|d| d.insert_temp(key.with("ready"), wheel.abs() < 0.5));
         }
-        page = dots(ui, all, pages, page, &whole);
-        ui.data_mut(|d| d.insert_temp(key, page));
+        page = dots(ui, all, pages, page, whole);
     }
-    let width = (room.width() - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
-    for (i, tile) in tiles.iter().enumerate().skip(page * per_page).take(per_page) {
-        let place = i - page * per_page;
-        let at = room.min
-            + vec2((place % COLUMNS) as f32 * (width + GAP), (place / COLUMNS) as f32 * (TILE + NAME));
-        let rect = Rect::from_min_size(at, vec2(width, TILE));
-        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("tile", i)));
-        if tile.disabled {
-            ui.disable();
+    let from_key = key.with("from");
+    if whole.drag_started() {
+        let from = ui.input(|i| i.pointer.press_origin());
+        ui.data_mut(|d| d.insert_temp(from_key, from.unwrap_or_default().x));
+    }
+    let pulled = (pull && pages > 1).then(|| {
+        let from = ui.data(|d| d.get_temp::<f32>(from_key))?;
+        Some((from - ui.input(|i| i.pointer.interact_pos())?.x) / (all.width() + GAP))
+    });
+    let pulled = pulled.flatten();
+    if let Some(part) = pulled.filter(|_| whole.dragged()) {
+        // A little further than the last one, to feel that it is the last.
+        shown = (page as f32 + part).clamp(-FAR, last as f32 + FAR);
+    } else {
+        // Where it is let go counts, also if it was not there a moment ago.
+        match pulled.filter(|_| whole.drag_stopped()) {
+            Some(part) if part > FAR => page = (page + 1).min(last),
+            Some(part) if part < -FAR => page = page.saturating_sub(1),
+            _ => {}
         }
-        pressed = one(&mut ui, rect, *tile, i, whole.id.with(i)).or(pressed);
+        let left = page as f32 - shown;
+        let part = 1.0 - (-18.0 * ui.input(|i| i.stable_dt).min(0.1)).exp();
+        if left.abs() < 0.03 || ui.style().animation_time == 0.0 {
+            shown = page as f32;
+        } else {
+            shown += left * part;
+            ui.ctx().request_repaint();
+        }
     }
-    pressed
+    ui.data_mut(|d| {
+        d.insert_temp(key, page);
+        d.insert_temp(shown_key, shown);
+    });
+    shown
+}
+
+/// The picture of a tile.
+fn inner(ui: &Ui, middle: egui::Pos2, tile: &Tile, ink: egui::Color32) {
+    if let Some(picture) = tile.icon {
+        icon::paint(ui, Rect::from_center_size(middle, vec2(icon::SIDE, icon::SIDE)), picture, ink);
+    }
+}
+
+/// The name of a tile.
+fn below(ui: &Ui, rect: Rect, name: &str) {
+    let t = Theme::of(ui.ctx());
+    let font = regular(size::SMALL);
+    let below =
+        Rect::from_min_max(rect.left_bottom(), rect.right_bottom() + vec2(0.0, NAME)).expand2(vec2(3.0, 0.0));
+    let width = (width_of(ui, name, font.clone()) + 1.0).min(below.width());
+    let line = Rect::from_center_size(below.center() - vec2(0.0, 2.0), vec2(width, 16.0));
+    paint_line(ui, line, name, font, faded(ui, t.text));
 }
 
 fn one(ui: &mut Ui, rect: Rect, tile: Tile, i: usize, id: egui::Id) -> Option<Pressed> {
@@ -136,15 +398,8 @@ fn one(ui: &mut Ui, rect: Rect, tile: Tile, i: usize, id: egui::Id) -> Option<Pr
         arrow(ui, arrow_at, ink);
         middle.x -= 6.0;
     }
-    if let Some(picture) = tile.icon {
-        icon::paint(ui, Rect::from_center_size(middle, vec2(icon::SIDE, icon::SIDE)), picture, ink);
-    }
-    let font = regular(size::SMALL);
-    let below =
-        Rect::from_min_max(rect.left_bottom(), rect.right_bottom() + vec2(0.0, NAME)).expand2(vec2(3.0, 0.0));
-    let width = (width_of(ui, tile.name, font.clone()) + 1.0).min(below.width());
-    let line = Rect::from_center_size(below.center() - vec2(0.0, 2.0), vec2(width, 16.0));
-    paint_line(ui, line, tile.name, font, faded(ui, t.text));
+    inner(ui, middle, &tile, ink);
+    below(ui, rect, tile.name);
     focus_ring(ui, &main, left, f32::from(radius));
     hand(ui, &main);
     let label = if tile.label.is_empty() { tile.name } else { tile.label };
@@ -171,15 +426,15 @@ fn arrow(ui: &Ui, at: egui::Pos2, ink: egui::Color32) {
     ui.painter().line(points.to_vec(), Stroke::new(1.4, ink));
 }
 
-/// One dot for each page, at the right edge. Gives the page to show.
+/// One dot for each page, below them. Gives the page to show.
 fn dots(ui: &mut Ui, all: Rect, pages: usize, mut page: usize, whole: &Response) -> usize {
     const STEP: f32 = 14.0;
     let t = Theme::of(ui.ctx());
-    let top = all.top() + (ROWS as f32 * (TILE + NAME) - NAME - STEP * pages as f32) / 2.0;
+    let left = all.center().x - STEP * pages as f32 / 2.0;
     let now = page;
     for i in 0..pages {
-        let at = pos2(all.right() - 3.0, top + STEP * (i as f32 + 0.5));
-        let rect = Rect::from_center_size(at, vec2(DOTS, STEP));
+        let at = pos2(left + STEP * (i as f32 + 0.5), all.bottom() - DOTS / 2.0);
+        let rect = Rect::from_center_size(at, vec2(STEP, DOTS));
         let response = ui.interact(rect, whole.id.with(("page", i)), Sense::click());
         if response.clicked() {
             page = i;

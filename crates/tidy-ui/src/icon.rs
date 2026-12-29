@@ -80,6 +80,12 @@ pub enum Glyph {
     Turn,
     /// Only one of several ways.
     Single,
+    /// To change how something is arranged.
+    Pen,
+    /// Colour.
+    Drop,
+    /// Looks after something.
+    Shield,
 }
 
 impl From<Glyph> for Icon {
@@ -301,6 +307,25 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: Icon, ink: Color32) {
             lines(&around.collect::<Vec<_>>());
             lines(&[(8.0, 9.6), (11.0, 6.2)]);
             p.circle_filled(at(8.0, 9.6), 1.5, ink);
+        }
+        Glyph::Pen => {
+            lines(&[(2.4, 13.6), (3.2, 10.2), (10.8, 2.6), (13.4, 5.2), (5.8, 12.8), (2.4, 13.6)]);
+            lines(&[(8.9, 4.5), (11.5, 7.1)]);
+        }
+        Glyph::Drop => {
+            let around = (0..=20).map(|i| {
+                let turn = (-30.0 + 240.0 * i as f32 / 20.0).to_radians();
+                (8.0 + 4.6 * turn.cos(), 9.6 + 4.6 * turn.sin())
+            });
+            let mut edge: Vec<_> = around.collect();
+            edge.push((8.0, 1.8));
+            edge.push(edge[0]);
+            lines(&edge);
+        }
+        Glyph::Shield => {
+            let side = [(8.0, 1.6), (13.2, 3.6), (13.2, 7.8), (12.2, 10.6), (10.4, 12.8), (8.0, 14.4)];
+            lines(&side);
+            lines(&side.map(|(x, y)| (16.0 - x, y)));
         }
         Glyph::Lamp => {
             let around = (0..=24).map(|i| {

@@ -364,3 +364,163 @@ fn a_strip_names_the_chosen_one() {
     assert_eq!(*w.state(), 2);
     assert!(width(&w, options[2].1) > 3.0 * width(&w, options[0].1));
 }
+
+/// Fifteen tiles with numbers, on three pages.
+fn numbered() -> Vec<String> {
+    (1..=15).map(|i| format!("T{i}")).collect()
+}
+
+fn drag(w: &mut Harness<Vec<String>>, from: egui::Pos2, to: egui::Pos2, frames: usize) {
+    w.hover_at(from);
+    w.step();
+    w.drag_at(from);
+    w.step();
+    for i in 1..=8 {
+        w.hover_at(from.lerp(to, i as f32 / 8.0));
+        w.step();
+    }
+    for _ in 0..frames {
+        w.step();
+    }
+    w.drop_at(to);
+    for _ in 0..12 {
+        w.step();
+    }
+}
+
+/// So quick that the last way and letting go come together.
+fn fling(w: &mut Harness<Vec<String>>, from: egui::Pos2, to: egui::Pos2) {
+    w.hover_at(from);
+    w.step();
+    w.drag_at(from);
+    w.step();
+    for event in [
+        egui::Event::PointerMoved(to),
+        egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        },
+    ] {
+        w.input_mut().events.push(event);
+    }
+    for _ in 0..12 {
+        w.step();
+    }
+}
+
+#[test]
+fn tiles_are_pulled_and_wheeled_sideways() {
+    let mut w = window(numbered(), |ui, names: &mut Vec<String>| {
+        ui.set_width(300.0);
+        let tiles: Vec<_> = names.iter().map(|name| tidy_ui::Tile { name, ..Default::default() }).collect();
+        if let Some(pressed) = tidy_ui::tiles(ui, "tiles", &tiles) {
+            panic!("{pressed:?}");
+        }
+    });
+    w.run();
+    let at = w.get_by_label("T3").rect().center();
+    drag(&mut w, at, at - egui::vec2(120.0, 0.0), 0);
+    assert!(w.query_by_label("T1").is_none() && w.query_by_label("T7").is_some());
+    // Not far enough: it goes back.
+    drag(&mut w, at, at - egui::vec2(20.0, 0.0), 0);
+    assert!(w.query_by_label("T7").is_some() && w.query_by_label("T13").is_none());
+    fling(&mut w, at, at + egui::vec2(120.0, 0.0));
+    assert!(w.query_by_label("T1").is_some() && w.query_by_label("T7").is_none());
+    fling(&mut w, at, at - egui::vec2(120.0, 0.0));
+    assert!(w.query_by_label("T1").is_none() && w.query_by_label("T7").is_some());
+    w.hover_at(at);
+    for (delta, seen) in [(egui::vec2(-60.0, 0.0), "T13"), (egui::vec2(0.0, 60.0), "T7")] {
+        w.event(egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Wheel,
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            phase: egui::TouchPhase::Move,
+            modifiers: Default::default(),
+        });
+        for _ in 0..20 {
+            w.step();
+        }
+        assert!(w.query_by_label(seen).is_some(), "{seen}");
+    }
+}
+
+#[test]
+fn tiles_are_moved_removed_and_added() {
+    use tidy_ui::{Edit, Tile};
+    let mut w = window(numbered(), |ui, names: &mut Vec<String>| {
+        ui.set_width(300.0);
+        let tiles: Vec<_> = names.iter().map(|name| Tile { name, ..Default::default() }).collect();
+        match tidy_ui::edit_tiles(ui, "tiles", &tiles) {
+            Some(Edit::Move(from, to)) => {
+                let name = names.remove(from);
+                names.insert(to, name);
+            }
+            Some(Edit::Remove(i)) => _ = names.remove(i),
+            None => {}
+        }
+        if ui.button("Add").clicked() {
+            names.push("New".into());
+        }
+    });
+    w.run();
+    let at = |w: &Harness<Vec<String>>, name| w.get_by_role_and_label(Role::ListItem, name).rect().center();
+    let (first, fifth) = (at(&w, "T1"), at(&w, "T5"));
+    drag(&mut w, first, fifth, 0);
+    assert_eq!(w.state()[..6], ["T2", "T3", "T4", "T5", "T1", "T6"]);
+    let (first, fifth) = (at(&w, "T2"), at(&w, "T1"));
+    fling(&mut w, first, fifth);
+    assert_eq!(w.state()[..6], ["T3", "T4", "T5", "T1", "T2", "T6"]);
+    let (first, fifth) = (at(&w, "T2"), at(&w, "T3"));
+    fling(&mut w, first, fifth);
+    assert_eq!(w.state()[..6], ["T2", "T3", "T4", "T5", "T1", "T6"]);
+    let first = fifth;
+    // Held at the edge, the page turns.
+    let edge = egui::pos2(306.0, first.y);
+    drag(&mut w, first, edge, 3);
+    let to = w.state().iter().position(|n| n == "T2").unwrap();
+    assert!(to >= 6, "{to}");
+    assert!(w.query_by_label("T3").is_none());
+    let count = w.state().len();
+    w.get_by_label("Remove T2").click();
+    w.step();
+    w.step();
+    assert!(w.state().len() == count - 1 && !w.state().contains(&"T2".into()));
+    w.get_by_label("Add").click();
+    for _ in 0..12 {
+        w.step();
+    }
+    // The page with the new one shows.
+    w.get_by_role_and_label(Role::ListItem, "New").focus();
+    w.step();
+    w.step();
+    w.key_press(egui::Key::ArrowLeft);
+    w.step();
+    w.step();
+    assert_eq!(w.state()[count - 2], "New");
+    w.key_press(egui::Key::Delete);
+    w.step();
+    w.step();
+    assert!(!w.state().contains(&"New".into()));
+}
+
+#[test]
+fn a_row_that_is_not_full_is_in_the_middle() {
+    let mut w = window(1, |ui, count: &mut usize| {
+        ui.set_width(300.0);
+        let names = ["1", "2", "3", "4", "5"];
+        let tiles: Vec<_> =
+            names[..*count].iter().map(|name| tidy_ui::Tile { name, ..Default::default() }).collect();
+        tidy_ui::tiles(ui, "tiles", &tiles);
+    });
+    let mut middle = |count: usize, names: [&str; 2]| {
+        *w.state_mut() = count;
+        w.run();
+        names.map(|n| w.get_by_label(n).rect().center().x).iter().sum::<f32>() / 2.0
+    };
+    let full = middle(3, ["1", "3"]);
+    for (count, names) in [(1, ["1", "1"]), (2, ["1", "2"]), (4, ["4", "4"]), (5, ["4", "5"])] {
+        assert!((middle(count, names) - full).abs() < 0.6, "{count}");
+    }
+}

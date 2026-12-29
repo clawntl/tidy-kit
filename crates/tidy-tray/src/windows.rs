@@ -43,8 +43,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOW,
     SetCursor, SetForegroundWindow, SetTimer, ShowWindow, SystemParametersInfoW, TranslateMessage, ULW_ALPHA,
     UpdateLayeredWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::{Panel, SHADOW, Screen};
@@ -558,6 +558,14 @@ unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lp
             unsafe { ReleaseCapture() };
             button(false);
         }
+        // To the right is positive, and egui says how the content moves.
+        WM_MOUSEHWHEEL => input(egui::Event::MouseWheel {
+            source: egui::MouseWheelSource::Wheel,
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(-f32::from((wparam >> 16) as i16) / 120.0, 0.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: modifiers(),
+        }),
         WM_MOUSEWHEEL => input(egui::Event::MouseWheel {
             source: egui::MouseWheelSource::Wheel,
             unit: egui::MouseWheelUnit::Line,

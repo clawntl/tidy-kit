@@ -39,7 +39,7 @@ pub use page::{
     heading_with, note, page, picture_row, progress, row, rule, sidebar, stage, status, status_bar, title,
     warning,
 };
-pub use quick::{Ends, More, Pressed, Tile, back, slider_line, strip, tiles, tool};
+pub use quick::{Edit, Ends, More, Pressed, Tile, back, edit_tiles, slider_line, strip, tiles, tool};
 pub use tidy_theme::{self as theme, Theme, size};
 
 pub use egui;

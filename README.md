@@ -97,7 +97,7 @@ let tray = tidy_tray::Tray::start("My app", 340.0, move |ui, panel| {
 })?;
 ```
 
-More than six tiles are on several pages. If the panel is for one of several things, such as devices, `tidy_ui::strip` above the tiles chooses it on one line. `cargo run -p tidy-tray --example tray` shows it, and with a folder after `--` it draws it into pictures there.
+More than six tiles are on several pages, which go sideways. `tidy_ui::edit_tiles` shows the same tiles to be moved and removed. If the panel is for one of several things, such as devices, `tidy_ui::strip` above the tiles chooses it on one line. `cargo run -p tidy-tray --example tray` shows it, and with a folder after `--` it draws it into pictures there.
 
 An app with a window starts without it with `Start::hidden`, and puts it away and brings it back with `tidy_app::hide` and `tidy_app::show`. `tidy_app::startup` has it start with Windows; the uninstaller takes that entry out.
 
