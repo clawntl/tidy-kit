@@ -2806,6 +2806,8 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "png",
+ "raw-window-handle",
+ "windows-registry",
  "windows-sys 0.101.0",
 ]
 
@@ -2862,6 +2864,7 @@ name = "tidy-tray"
 version = "0.1.0"
 dependencies = [
  "egui",
+ "png",
  "tidy-theme",
  "tidy-ui",
  "windows-registry",

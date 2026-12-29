@@ -189,7 +189,6 @@ fn track(
     const KNOB: f32 = 8.5;
     /// From "off" to the lowest value.
     const OFF: f32 = 12.0;
-    let t = Theme::of(ui.ctx());
     let (low, high) = (range.start().max(f32::MIN_POSITIVE).ln(), range.end().ln());
     let mut always = true;
     let start = if on.is_some() { OFF } else { 0.0 };
@@ -227,21 +226,59 @@ fn track(
     *value = value.clamp(*range.start(), *range.end());
     let part = ((value.ln() - low) / (high - low)).clamp(0.0, 1.0);
     let x = if *on { egui::lerp(scale, part) } else { line.left() };
-    let at = pos2(x, line.center().y);
-    let long = line.expand2(vec2(KNOB, 0.0));
-    let done = Rect::from_min_max(long.min, pos2(at.x, long.bottom()));
-    ui.painter().rect_filled(long, 3.0, faded(ui, t.groove));
-    if *on {
-        ui.painter().rect_filled(done, 3.0, faded(ui, t.accent));
-    }
-    handle(ui, at, if response.dragged() { KNOB + 1.0 } else { KNOB });
-    if response.has_focus() {
-        ui.painter().circle_stroke(at, KNOB + 3.0, Stroke::new(2.0, t.accent));
-    }
-    hand(ui, &response);
+    rail(ui, line, x, *on, KNOB, &response);
     let read = if *on { f64::from(*value) } else { 0.0 };
     response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), read, name));
     if (*value, *on) != before {
+        response.mark_changed();
+    }
+    response
+}
+
+/// Paints the groove of a slider in `line`, filled up to its handle at `x`.
+fn rail(ui: &Ui, line: Rect, x: f32, filled: bool, knob: f32, response: &Response) {
+    let t = Theme::of(ui.ctx());
+    let at = pos2(x, line.center().y);
+    let long = line.expand2(vec2(knob, 0.0));
+    ui.painter().rect_filled(long, 3.0, faded(ui, t.groove));
+    if filled {
+        ui.painter().rect_filled(long.with_max_x(x), 3.0, faded(ui, t.accent));
+    }
+    handle(ui, at, if response.dragged() { knob + 1.0 } else { knob });
+    if response.has_focus() {
+        ui.painter().circle_stroke(at, knob + 3.0, Stroke::new(2.0, t.accent));
+    }
+    hand(ui, response);
+}
+
+/// A slider for an amount, such as brightness or volume: even from one end to
+/// the other, in whole `step`s, as wide as there is room, without its value.
+pub fn amount(ui: &mut Ui, name: &str, value: &mut f32, range: RangeInclusive<f32>, step: f32) -> Response {
+    const KNOB: f32 = 8.5;
+    let width = ui.available_width();
+    let (rect, mut response) = ui.allocate_exact_size(vec2(width, size::CONTROL), Sense::click_and_drag());
+    let line = Rect::from_center_size(rect.center(), vec2(rect.width() - 2.0 * KNOB, 6.0));
+    let (low, high) = (*range.start(), *range.end());
+    let before = *value;
+    if let Some(p) = response.interact_pointer_pos().filter(|_| response.dragged() || response.clicked()) {
+        let part = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0);
+        *value = low + ((high - low) * part / step).round() * step;
+    }
+    if response.has_focus() {
+        // The arrows are for the slider, not for going to the next control.
+        let arrows = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
+        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, arrows));
+        *value += step
+            * ui.input(|i| {
+                i.num_presses(egui::Key::ArrowRight) as f32 - i.num_presses(egui::Key::ArrowLeft) as f32
+            });
+    }
+    *value = value.clamp(low, high);
+    let part = if high > low { (*value - low) / (high - low) } else { 0.0 };
+    rail(ui, line, egui::lerp(line.x_range(), part), true, KNOB, &response);
+    let read = f64::from(*value);
+    response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), read, name));
+    if *value != before {
         response.mark_changed();
     }
     response
@@ -293,7 +330,7 @@ pub fn level(
     mut on: Option<&mut bool>,
     range: RangeInclusive<f32>,
 ) -> Response {
-    const NUMBER: f32 = 52.0;
+    const NUMBER: f32 = 58.0;
     const GAP: f32 = 8.0;
     let t = Theme::of(ui.ctx());
     let width = ui.available_width();

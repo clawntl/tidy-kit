@@ -30,7 +30,10 @@ mod windows;
 
 use std::time::Duration;
 
-use egui::{Color32, ColorImage, Context, Frame, Rect, Stroke, Ui, ViewportId, ViewportInfo, pos2, vec2};
+use egui::{
+    Align, Color32, ColorImage, Context, CornerRadius, Frame, Layout, Margin, Rect, Stroke, Ui, ViewportId,
+    ViewportInfo, pos2, vec2,
+};
 use tidy_theme::{Theme, size};
 
 #[cfg(windows)]
@@ -59,6 +62,27 @@ impl Panel {
     pub fn close(&mut self) {
         self.close = true;
     }
+}
+
+/// The strip along the bottom of the panel, for how things are and for the
+/// small buttons that are always there. Call it last: it reaches the edges.
+pub fn footer<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let t = Theme::of(ui.ctx());
+    let corner = size::CARD_RADIUS - 1;
+    let frame = Frame::NONE
+        .fill(t.groove)
+        .corner_radius(CornerRadius { nw: 0, ne: 0, sw: corner, se: corner })
+        .outer_margin(Margin { left: -INSIDE, right: -INSIDE, top: 8, bottom: -INSIDE })
+        .inner_margin(Margin::symmetric(INSIDE, 6));
+    let shown = frame.show(ui, |ui| {
+        let room = vec2(ui.available_width(), size::CONTROL);
+        let row = |ui: &mut Ui| {
+            ui.set_min_size(room);
+            add(ui)
+        };
+        ui.allocate_ui_with_layout(room, Layout::left_to_right(Align::Center), row).inner
+    });
+    shown.inner
 }
 
 /// How the panel looks: `width` points wide, with `scale` pixels per point, on
@@ -182,6 +206,24 @@ mod tests {
                 assert!((1..255).contains(&image[(w / 2, below)].a()));
             }
         }
+    }
+
+    #[test]
+    fn a_footer_reaches_the_edges() {
+        let image = picture(200.0, 1.0, true, |ui, _| {
+            ui.allocate_space(vec2(50.0, 40.0));
+            footer(ui, |ui| ui.allocate_space(vec2(10.0, 10.0)));
+        });
+        let [w, h] = image.resolution();
+        assert_eq!(w, 200 + 2 * SHADOW as usize);
+        let row = h - SHADOW as usize - 20;
+        // Inside the border, which stays.
+        let (left, right) = (SHADOW as usize, w - SHADOW as usize - 1);
+        assert_eq!(
+            (image[(left + 1, row)], image[(right - 1, row)]),
+            (Theme::DARK.groove, Theme::DARK.groove)
+        );
+        assert_ne!(image[(left, row)], Theme::DARK.groove);
     }
 
     #[test]

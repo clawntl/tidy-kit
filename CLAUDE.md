@@ -8,7 +8,7 @@ The kit behind the author's desktop apps: how they look, start, keep their setti
 | `tidy-ui` | controls and the parts of a settings page | egui, `tidy-theme` |
 | `tidy-update` | updates an app from its GitHub releases (Windows, Linux, macOS) | no UI, works in any app |
 | `tidy-update-ui` | the page for that | `tidy-ui`, `tidy-update` |
-| `tidy-app` | starts an app: window, icon, one at a time, `--screenshot` | eframe |
+| `tidy-app` | starts an app: window, icon, one at a time, without its window, with Windows (`startup.rs`), `--screenshot` | eframe |
 | `tidy-tray` | an icon next to the clock (Windows only) and its panel, with a painter of its own for egui (`paint.rs`) | egui, `tidy-theme` |
 | `tidy-store` | folders for settings and data, and the settings file | no UI, Rust 1.85, works in any app |
 | `tidy-pack` | makes release files from `tidy.toml`; `tidy-pack` program for `app.yml` | no UI |
@@ -16,7 +16,7 @@ The kit behind the author's desktop apps: how they look, start, keep their setti
 
 `sample` is the smallest app with a `tidy.toml`, for testing releases. It is not in the workspace, as no app is. A crate for USB and HID devices (listing, plugging in, permissions on Linux) is planned as `tidy-usb`.
 
-Apps that use it: RustMouse (`bins/ui`; `bins/rmservice` for `tidy-store` and the tray panel). CAN Bench, OpenPeriph and Open Logic are to follow; they need egui 0.38 for the UI crates, but not for `tidy-update`.
+Apps that use it: RustMouse (`bins/ui`; `bins/rmservice` for `tidy-store` and the tray panel) and OpenPeriph (window and tray panel). CAN Bench and Open Logic are to follow; they need egui 0.38 for the UI crates, but not for `tidy-update`.
 
 ## The look: "floating plates"
 
@@ -28,6 +28,7 @@ Keep to these rules; the owner chose them:
 - **What floats** (open lists, dialogs, the card of a `stage`) lets the page show through (`see_through`). The window itself is solid.
 - A picture with settings goes at the left and its options in one column at the right (`beside`), so that nothing covers the picture. The middle of the card is next to the middle of the picture.
 - Many settings of the same kind are one calm line each (`picture_row` with `level`): no box around each value, and rare choices as an `icon_toggle`.
+- The panel of an icon next to the clock is laid out like the quick settings of Windows 11 (`quick.rs`): `tiles` in rows of three with their names below, then `slider_line`s, then the `footer` of `tidy-tray` with how things are at the left and Settings and Quit at the right. A tile that is on is filled with `primary`. What the panel is about, if there are several, is chosen on one line above (`strip`), not with tiles. The choices of a tile are a page of their own in the panel (`back`), never something that opens over it.
 - What is connected or running goes into the `status_bar` along the bottom of the window. Green (`good`) is only for its dots.
 - Handles of sliders and switches are round. The dark theme is dark grey, not black.
 - Movement is short and quiet (`motion.rs`, 0.16 s at most) and never has to be waited for: new content fades in (`appear`), a card glides to its new height, highlights fade. What did not change stays still. All of it stops when `animation_time` is zero, which `tidy-app` sets when animations are off in Windows, and for `--screenshot`.

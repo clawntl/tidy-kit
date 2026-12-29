@@ -51,6 +51,35 @@ pub enum Glyph {
     Swap,
     /// Ends the app.
     Power,
+    /// To where one came from.
+    Back,
+    /// Light, brightness.
+    Sun,
+    /// Easier on the eyes.
+    Eye,
+    /// Sound.
+    Speaker,
+    /// No sound.
+    Muted,
+    /// A screen.
+    Monitor,
+    Mouse,
+    /// How something looks.
+    Picture,
+    /// Light and dark.
+    Contrast,
+    /// Faster.
+    Fast,
+    /// A mark in the middle, for aiming.
+    Crosshair,
+    /// How fast something runs.
+    Meter,
+    /// A lamp.
+    Lamp,
+    /// Round and round.
+    Turn,
+    /// Only one of several ways.
+    Single,
 }
 
 impl From<Glyph> for Icon {
@@ -185,6 +214,121 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, icon: Icon, ink: Color32) {
                 (8.0 + 5.6 * turn.sin(), 8.8 - 5.6 * turn.cos())
             });
             lines(&around.collect::<Vec<_>>());
+        }
+        Glyph::Back => {
+            lines(&[(13.5, 8.0), (2.8, 8.0)]);
+            lines(&[(7.2, 3.4), (2.6, 8.0), (7.2, 12.6)]);
+        }
+        Glyph::Sun => {
+            p.circle_stroke(at(8.0, 8.0), 3.0, line);
+            for i in 0..8 {
+                let way = egui::Vec2::angled(std::f32::consts::FRAC_PI_4 * i as f32);
+                p.line_segment([at(8.0, 8.0) + way * 5.2, at(8.0, 8.0) + way * 7.0], line);
+            }
+        }
+        Glyph::Eye => {
+            // An arc above and one below, from corner to corner.
+            let arc = |way: f32| {
+                (0..=16).map(move |i| {
+                    let part = i as f32 / 16.0;
+                    (1.2 + 13.6 * part, 8.0 + way * 4.6 * (std::f32::consts::PI * part).sin())
+                })
+            };
+            let mut edge: Vec<_> = arc(-1.0).chain(arc(1.0).rev()).collect();
+            edge.push(edge[0]);
+            lines(&edge);
+            p.circle_stroke(at(8.0, 8.0), 2.0, line);
+        }
+        Glyph::Speaker | Glyph::Muted => {
+            let edge =
+                [(1.5, 6.0), (4.2, 6.0), (7.8, 3.0), (7.8, 13.0), (4.2, 10.0), (1.5, 10.0), (1.5, 6.0)];
+            lines(&edge);
+            if glyph == Glyph::Muted {
+                lines(&[(10.6, 6.0), (14.6, 10.0)]);
+                lines(&[(14.6, 6.0), (10.6, 10.0)]);
+            } else {
+                for r in [3.0, 6.0] {
+                    let wave = (0..=10).map(|i| {
+                        let turn = (-48.0 + 9.6 * i as f32).to_radians();
+                        (7.9 + r * turn.cos(), 8.0 + r * turn.sin())
+                    });
+                    lines(&wave.collect::<Vec<_>>());
+                }
+            }
+        }
+        Glyph::Monitor => {
+            frame(1.0, 2.0, 15.0, 11.0, 2);
+            lines(&[(8.0, 11.0), (8.0, 14.0)]);
+            lines(&[(5.0, 14.0), (11.0, 14.0)]);
+        }
+        Glyph::Mouse => {
+            frame(3.8, 1.5, 12.2, 14.5, 4);
+            lines(&[(8.0, 4.4), (8.0, 7.0)]);
+        }
+        Glyph::Picture => {
+            frame(1.5, 2.5, 14.5, 13.5, 2);
+            p.circle_stroke(at(5.4, 6.2), 1.3, line);
+            lines(&[(2.0, 12.4), (6.2, 9.0), (8.2, 10.6), (11.0, 7.4), (14.2, 10.6)]);
+        }
+        Glyph::Contrast => {
+            p.circle_stroke(at(8.0, 8.0), 6.4, line);
+            let half = (0..=16).map(|i| {
+                let turn = (-90.0 + 180.0 * i as f32 / 16.0).to_radians();
+                at(8.0 + 6.4 * turn.cos(), 8.0 + 6.4 * turn.sin())
+            });
+            p.add(egui::Shape::convex_polygon(half.collect(), ink, Stroke::NONE));
+        }
+        Glyph::Fast => {
+            lines(&[(2.6, 3.4), (7.4, 8.0), (2.6, 12.6)]);
+            lines(&[(8.4, 3.4), (13.2, 8.0), (8.4, 12.6)]);
+        }
+        Glyph::Crosshair => {
+            p.circle_stroke(at(8.0, 8.0), 4.8, line);
+            for (from, to) in [
+                ((8.0, 1.0), (8.0, 5.4)),
+                ((8.0, 10.6), (8.0, 15.0)),
+                ((1.0, 8.0), (5.4, 8.0)),
+                ((10.6, 8.0), (15.0, 8.0)),
+            ] {
+                lines(&[from, to]);
+            }
+        }
+        Glyph::Meter => {
+            let around = (0..=24).map(|i| {
+                let turn = (160.0 + 220.0 * i as f32 / 24.0).to_radians();
+                (8.0 + 6.4 * turn.cos(), 9.4 + 6.4 * turn.sin())
+            });
+            lines(&around.collect::<Vec<_>>());
+            lines(&[(8.0, 9.6), (11.0, 6.2)]);
+            p.circle_filled(at(8.0, 9.6), 1.5, ink);
+        }
+        Glyph::Lamp => {
+            let around = (0..=24).map(|i| {
+                let turn = (125.0 + 290.0 * i as f32 / 24.0).to_radians();
+                (8.0 + 4.6 * turn.cos(), 6.2 + 4.6 * turn.sin())
+            });
+            let mut edge: Vec<_> = around.collect();
+            edge.insert(0, (6.0, 11.6));
+            edge.push((10.0, 11.6));
+            edge.push((6.0, 11.6));
+            lines(&edge);
+            lines(&[(6.6, 14.2), (9.4, 14.2)]);
+        }
+        Glyph::Turn => {
+            for half in [0.0, 180.0] {
+                let arc = (0..=14).map(|i| {
+                    let turn = (half + 20.0 + 130.0 * i as f32 / 14.0_f32).to_radians();
+                    (8.0 + 5.8 * turn.cos(), 8.0 + 5.8 * turn.sin())
+                });
+                lines(&arc.collect::<Vec<_>>());
+            }
+            lines(&[(2.6, 14.2), (2.9, 10.8), (6.2, 11.4)]);
+            lines(&[(13.4, 1.8), (13.1, 5.2), (9.8, 4.6)]);
+        }
+        Glyph::Single => {
+            lines(&[(2.0, 8.0), (13.6, 8.0)]);
+            lines(&[(9.4, 3.6), (13.8, 8.0), (9.4, 12.4)]);
+            p.circle_filled(at(2.6, 8.0), 1.6, ink);
         }
     }
 }

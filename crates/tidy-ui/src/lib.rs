@@ -25,10 +25,11 @@ mod icon;
 mod list;
 mod motion;
 mod page;
+mod quick;
 
 pub use controls::{
-    Button, Choice, button, button_enabled, dropdown, icon_button, icon_toggle, level, picker, search,
-    segments, slider, switch, tabs, text_field, wide_button,
+    Button, Choice, amount, button, button_enabled, dropdown, icon_button, icon_toggle, level, picker,
+    search, segments, slider, switch, tabs, text_field, wide_button,
 };
 pub use icon::{Glyph, Icon};
 pub use list::{Row, group, list, list_row};
@@ -38,6 +39,7 @@ pub use page::{
     heading_with, note, page, picture_row, progress, row, rule, sidebar, stage, status, status_bar, title,
     warning,
 };
+pub use quick::{Ends, More, Pressed, Tile, back, slider_line, strip, tiles, tool};
 pub use tidy_theme::{self as theme, Theme, size};
 
 pub use egui;

@@ -21,6 +21,8 @@ eframe.workspace = true
 png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-registry = "0.101"
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",

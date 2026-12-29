@@ -3,11 +3,11 @@
 What the author's desktop apps share: their look, for [egui](https://github.com/emilk/egui) 0.38, how they start, keep their settings and update themselves, and how their releases and installers are made.
 
 - **`tidy-theme`**: colours (light and dark), sizes and fonts.
-- **`tidy-ui`**: buttons, switches, segments, tabs, sliders, dropdowns, search fields, lists, icons, and the parts of a settings page (sidebar, heading, card, row, stage, beside, columns, dialog, footer, status bar).
+- **`tidy-ui`**: buttons, switches, segments, tabs, sliders, dropdowns, search fields, lists, icons, the parts of a settings page (sidebar, heading, card, row, stage, beside, columns, dialog, footer, status bar), and those of a quick panel (a strip for what it is about, tiles, sliders with a small button at each end).
 - **`tidy-update`**: finds, checks and installs new versions from GitHub releases, on Windows, Linux and macOS. No user interface, no egui.
 - **`tidy-update-ui`**: the page for it: update button, progress, release notes, stable or preview, and a list of all versions.
-- **`tidy-app`**: starts an app: its window and icon, one window at a time, and `--screenshot page.png` for tests.
-- **`tidy-tray`**: an icon next to the clock for programs without a window (Windows). A click opens a panel with the kit's controls instead of a menu; it needs no graphics card.
+- **`tidy-app`**: starts an app: its window and icon, one window at a time, start with Windows, and `--screenshot page.png` for tests.
+- **`tidy-tray`**: an icon next to the clock (Windows). A click opens a panel with the kit's controls instead of a menu; it needs no graphics card.
 - **`tidy-store`**: the folders for settings, data and logs on each system, and a settings file that is saved safely. No user interface, no egui.
 - **`tidy-setup`**: the Windows installer and uninstaller, in the kit's look.
 - **`tidy-pack`**: makes an app's release files from one `tidy.toml`: installer, ZIP archive, packages for Arch and Debian, macOS app.
@@ -67,6 +67,39 @@ store.save_changes();                          // once per frame: writes only wh
 ```
 
 A settings file that cannot be read is kept as `settings.json.old` when the app writes a new one.
+
+## An icon next to the clock
+
+```toml
+[target.'cfg(windows)'.dependencies]
+tidy-tray = { git = "https://github.com/clawntl/tidy-kit" }
+```
+
+```rust
+let tray = tidy_tray::Tray::start("My app", 340.0, move |ui, panel| {
+    let tiles = [
+        Tile { name: "Reverse", icon: Some(Glyph::Swap.into()), on, more: More::Beside, ..Tile::default() },
+        Tile { name: "Crosshair", icon: Some(Glyph::Crosshair.into()), on: aim, ..Tile::default() },
+    ];
+    match tidy_ui::tiles(ui, "tiles", &tiles) {
+        Some(Pressed::Tile(i)) => { /* switch it */ }
+        Some(Pressed::More(i)) => { /* show its choices, with `tidy_ui::back` above them */ }
+        None => {}
+    }
+    tidy_ui::slider_line(ui, Glyph::Speaker, Some("Mute"), None, |ui| {
+        tidy_ui::amount(ui, "Volume", &mut volume, 0.0..=100.0, 1.0)
+    });
+    tidy_tray::footer(ui, |ui| {
+        if tidy_ui::tool(ui, Glyph::Power, "Quit").clicked() {
+            panel.close();
+        }
+    });
+})?;
+```
+
+More than six tiles are on several pages. If the panel is for one of several things, such as devices, `tidy_ui::strip` above the tiles chooses it on one line. `cargo run -p tidy-tray --example tray` shows it, and with a folder after `--` it draws it into pictures there.
+
+An app with a window starts without it with `Start::hidden`, and puts it away and brings it back with `tidy_app::hide` and `tidy_app::show`. `tidy_app::startup` has it start with Windows; the uninstaller takes that entry out.
 
 ## Release an app
 

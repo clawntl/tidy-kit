@@ -27,9 +27,13 @@
 //! - While the app runs, it holds a name that its Windows installer waits for
 //!   ([`Start::running`]).
 //! - Starting it twice shows the open window ([`Start::one_window`]).
+//! - An app with an icon next to the clock can start without its window
+//!   ([`Start::hidden`]), put it away ([`hide`]) and bring it back ([`show`]).
+//! - An app can start with Windows ([`startup`]).
 //! - `--screenshot page.png` draws the window into a file, without getting in
 //!   the user's way ([`Shot`]).
 
+pub mod startup;
 #[cfg(windows)]
 mod windows;
 
@@ -54,6 +58,30 @@ pub fn show_window(title: &str) -> bool {
     }
 }
 
+/// Puts the window away, for an app with an icon next to the clock. The app
+/// goes on: `App::logic` is called as before, `App::ui` is not.
+///
+/// It is minimised as well, because eframe goes on painting a window that is
+/// only hidden. Starting the app again ([`Start::one_window`]) brings it back;
+/// the app then finds [`is_hidden`] false and calls [`show`], so that eframe
+/// knows about it.
+pub fn hide(ctx: &egui::Context) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+}
+
+/// Brings a window back that was put away with [`hide`] or [`Start::hidden`].
+pub fn show(ctx: &egui::Context) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+}
+
+/// Whether the window that was put away still is.
+pub fn is_hidden(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.viewport().minimized) == Some(true)
+}
+
 /// How the app starts.
 #[must_use = "it starts with `run`"]
 pub struct Start {
@@ -64,6 +92,7 @@ pub struct Start {
     icon: Option<egui::IconData>,
     running: Option<String>,
     one: bool,
+    hidden: bool,
     shot: Option<Shot>,
 }
 
@@ -79,6 +108,7 @@ impl Start {
             icon: None,
             running: None,
             one: false,
+            hidden: false,
             shot: None,
         }
     }
@@ -116,6 +146,14 @@ impl Start {
         self
     }
 
+    /// Starts without showing the window, for an app with an icon next to the
+    /// clock, until it calls [`show`]. If the app is running already and has
+    /// [`Start::one_window`], nothing happens. On Windows only.
+    pub fn hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
+        self
+    }
+
     /// Draws the window into a file and exits.
     pub fn shot(mut self, shot: Option<Shot>) -> Self {
         self.shot = shot;
@@ -147,6 +185,10 @@ impl Start {
         self,
         make: impl FnOnce(&eframe::CreationContext) -> Box<dyn eframe::App> + 'static,
     ) -> eframe::Result {
+        #[cfg(windows)]
+        if self.shot.is_none() && self.hidden && self.one && windows::is_open(&self.title) {
+            return Ok(());
+        }
         if self.shot.is_none() {
             if self.one && show_window(&self.title) {
                 return Ok(());
@@ -169,6 +211,10 @@ impl Start {
                 // A picture shows how things end.
                 if still || self.shot.is_some() {
                     cc.egui_ctx.all_styles_mut(|s| s.animation_time = 0.0);
+                }
+                #[cfg(windows)]
+                if self.hidden && self.shot.is_none() {
+                    windows::start_hidden(cc);
                 }
                 Ok(match self.shot {
                     Some(shot) => Box::new(Shooting::new(app, shot)),

@@ -2,7 +2,7 @@
 
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use tidy_ui::{Choice, Glyph, Icon, Row};
 
 fn window<S: 'static>(state: S, ui: impl FnMut(&mut egui::Ui, &mut S) + 'static) -> Harness<'static, S> {
@@ -275,4 +275,92 @@ fn what_appears_works_at_once() {
     w.step();
     assert_eq!(*w.state(), (1, 1));
     assert_eq!(w.get_by_label("Press").rect(), before);
+}
+
+#[test]
+fn tiles_are_pressed_and_paged() {
+    use tidy_ui::{More, Pressed, Tile};
+    let mut w = window(Vec::new(), |ui, pressed: &mut Vec<Pressed>| {
+        let names = ["Light", "Mode", "Three", "Four", "Five", "Six", "Seven"];
+        let tiles = names.map(|name| Tile {
+            name,
+            icon: Some(Glyph::Sun.into()),
+            on: name == "Light",
+            disabled: name == "Six",
+            more: match name {
+                "Light" => More::Beside,
+                "Mode" => More::Whole,
+                _ => More::None,
+            },
+            ..Tile::default()
+        });
+        pressed.extend(tidy_ui::tiles(ui, "tiles", &tiles));
+    });
+    w.run();
+    w.get_by_role_and_label(Role::CheckBox, "Light").click();
+    w.run();
+    w.get_by_label("Light: choices").click();
+    w.run();
+    w.get_by_role_and_label(Role::Button, "Mode").click();
+    w.run();
+    assert!(w.get_by_label("Six").accesskit_node().is_disabled());
+    w.get_by_label("Six").click();
+    w.run();
+    assert!(w.query_by_label("Seven").is_none());
+    w.get_by_label("Page 2").click();
+    w.run();
+    w.run();
+    assert!(w.query_by_label("Light").is_none());
+    w.get_by_label("Seven").click();
+    w.run();
+    let expected = [Pressed::Tile(0), Pressed::More(0), Pressed::More(1), Pressed::Tile(6)];
+    assert_eq!(*w.state(), expected);
+}
+
+#[test]
+fn an_amount_between_two_buttons() {
+    let mut w = window((50f32, 0, 0), |ui, s| {
+        let (ends, _) = tidy_ui::slider_line(ui, Glyph::Speaker, Some("Mute"), Some("Devices"), |ui| {
+            tidy_ui::amount(ui, "Volume", &mut s.0, 0.0..=100.0, 5.0)
+        });
+        s.1 += i32::from(ends.icon);
+        s.2 += i32::from(ends.more);
+    });
+    w.run();
+    w.get_by_label("Mute").click();
+    w.run();
+    w.get_by_label("Devices").click();
+    w.run();
+    assert_eq!(*w.state(), (50.0, 1, 1));
+    let track = w.get_by_role_and_label(Role::Slider, "Volume").rect();
+    w.drag_at(track.right_center());
+    w.run();
+    w.drop_at(track.right_center());
+    w.run();
+    assert_eq!(w.state().0, 100.0);
+    w.get_by_role_and_label(Role::Slider, "Volume").focus();
+    w.run();
+    w.key_press(egui::Key::ArrowLeft);
+    w.run();
+    assert_eq!(w.state().0, 95.0);
+}
+
+#[test]
+fn a_strip_names_the_chosen_one() {
+    let options = [
+        (Glyph::Keyboard.into(), "A keyboard with a long name"),
+        (Glyph::Mouse.into(), "A mouse with a long name"),
+        (Glyph::Monitor.into(), "A monitor with a long name"),
+    ];
+    let mut w = window(0, move |ui, chosen: &mut usize| {
+        ui.set_width(300.0);
+        tidy_ui::strip(ui, "strip", chosen, &options);
+    });
+    w.run();
+    let width = |w: &Harness<usize>, name| w.get_by_role_and_label(Role::RadioButton, name).rect().width();
+    assert!(width(&w, options[0].1) > 3.0 * width(&w, options[2].1));
+    w.get_by_label(options[2].1).click();
+    w.run();
+    assert_eq!(*w.state(), 2);
+    assert!(width(&w, options[2].1) > 3.0 * width(&w, options[0].1));
 }

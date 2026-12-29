@@ -1,7 +1,7 @@
 //! Every control on one page. `cargo run --example gallery`
 
 use eframe::egui::{self, Ui};
-use tidy_ui::{Button, Choice, Glyph, Row, Status};
+use tidy_ui::{Button, Choice, Glyph, More, Pressed, Row, Status, Tile};
 
 struct Gallery {
     page: usize,
@@ -116,6 +116,29 @@ impl eframe::App for Gallery {
                     let row = Row { name, detail, selected: i == 0, changed: i == 1, ..Row::default() };
                     tidy_ui::list_row(ui, row);
                 }
+            });
+            tidy_ui::card(ui, Some("Quick panel"), |ui| {
+                ui.add_space(6.0);
+                let tile = |name, icon: Glyph, on, more| Tile {
+                    name,
+                    icon: Some(icon.into()),
+                    on,
+                    more,
+                    ..Tile::default()
+                };
+                let tiles = [
+                    tile("Tile 1", Glyph::Eye, self.on, More::Beside),
+                    tile("Tile 2", Glyph::Crosshair, self.reverse, More::None),
+                    tile("Tile 3", Glyph::Picture, false, More::Whole),
+                ];
+                match tidy_ui::tiles(ui, "tiles", &tiles) {
+                    Some(Pressed::Tile(0)) => self.on = !self.on,
+                    Some(Pressed::Tile(_)) => self.reverse = !self.reverse,
+                    _ => {}
+                }
+                tidy_ui::slider_line(ui, Glyph::Speaker, Some("Mute"), Some("Devices"), |ui| {
+                    tidy_ui::amount(ui, "Volume", &mut self.speed, 0.1..=5.0, 0.1)
+                });
             });
             ui.horizontal(|ui| {
                 tidy_ui::button(ui, "Primary", Button::Primary);
