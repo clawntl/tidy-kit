@@ -7,7 +7,7 @@ The kit behind the author's desktop apps: how they look, start, keep their setti
 | `tidy-theme` | colours (light, dark), sizes, fonts | egui |
 | `tidy-ui` | controls and the parts of a settings page | egui, `tidy-theme` |
 | `tidy-update` | updates an app from its GitHub releases (Windows, Linux, macOS) | no UI, works in any app |
-| `tidy-update-ui` | the page for that | `tidy-ui`, `tidy-update` |
+| `tidy-update-ui` | the page, the dialog and the button for that, release notes, and a line for the tray panel (`notice`) | `tidy-ui`, `tidy-update` |
 | `tidy-app` | starts an app: window, icon, one at a time, without its window, with Windows (`startup.rs`), `--screenshot` | eframe |
 | `tidy-tray` | an icon next to the clock (Windows only) and its panel, with a painter of its own for egui (`paint.rs`) | egui, `tidy-theme` |
 | `tidy-store` | folders for settings and data, and the settings file | no UI, Rust 1.85, works in any app |
@@ -47,7 +47,8 @@ Keep to these rules; the owner chose them:
 ## The updater
 
 - Nothing is installed without a matching SHA-256. Keep it that way.
-- Nothing runs in the background, and nothing is installed without a click.
+- Nothing is installed without a click. An app looks for updates when it starts and every six hours (`tidy_update::EVERY`) while it is open, if the user leaves that on; a program without a window does it with a `Watch`, which only tells.
+- An update is announced once for each version: with a dialog when the window learns of it, and at most one silent notification of Windows from the icon next to the clock (`Tray::notify`). After "Later", only the button in the list of pages and the line in the tray panel stay.
 - File names of releases are recognised by their words (system, processor, extension), see `asset` in `install.rs`. When an app names its files in a new way, add them to the lists in `tests.rs` first.
 - Tests use a server of their own on 127.0.0.1: never a real release, and never an installer.
 - Linux and macOS code runs only in CI, unless you are on such a computer. Look at the CI result before you tell anyone it works. Package installation (`pkexec`) and real installers are not covered by tests at all.

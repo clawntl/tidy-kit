@@ -5,7 +5,7 @@ What the author's desktop apps share: their look, for [egui](https://github.com/
 - **`tidy-theme`**: colours (light and dark), sizes and fonts.
 - **`tidy-ui`**: buttons, switches, segments, tabs, sliders, dropdowns, search fields, lists, icons, the parts of a settings page (sidebar, heading, card, row, stage, beside, columns, dialog, footer, status bar), and those of a quick panel (a strip for what it is about, tiles, sliders with a small button at each end).
 - **`tidy-update`**: finds, checks and installs new versions from GitHub releases, on Windows, Linux and macOS. No user interface, no egui.
-- **`tidy-update-ui`**: the page for it: update button, progress, release notes, stable or preview, and a list of all versions.
+- **`tidy-update-ui`**: tells the user about a new version, with a dialog, a button in the list of pages and a line in the tray panel, and has the page for it: update button, progress, release notes, stable or preview, and a list of all versions.
 - **`tidy-app`**: starts an app: its window and icon, one window at a time, start with Windows, and `--screenshot page.png` for tests.
 - **`tidy-tray`**: an icon next to the clock (Windows). A click opens a panel with the kit's controls instead of a menu; it needs no graphics card.
 - **`tidy-store`**: the folders for settings, data and logs on each system, and a settings file that is saved safely. No user interface, no egui.
@@ -166,10 +166,22 @@ tidy-update-ui = { git = "https://github.com/clawntl/tidy-kit" } # or tidy-updat
 let app = App::new("clawntl/can-bench", "can-bench", env!("CARGO_PKG_VERSION"));
 let mut updates = Updates::new("CAN Bench", app); // when the app starts
 updates.poll(ctx, &options);                      // once per frame
+updates.reminder(ui, &options);                   // in the list of pages: "Update to 1.3.0"
 let asked = updates.page(ui, &mut options);       // in its page
+let asked = updates.prompt(ui, &options);         // on every page, last: asks once for each version
 ```
 
-If `page` returns `Asked::Restart`, close the window and call `updates.restart()` after `eframe::run_native`; if it returns `Asked::Close`, only close it.
+`poll` looks for updates when the app starts, every six hours, and when its window comes to the front again, unless the user switches that off. `reminds` says whether `reminder` needs room.
+
+In the panel of an icon next to the clock, `tidy_update_ui::notice(ui, version)` is a line with an Update button; the app then opens its window. If the window is in the same program, `updates.newer(&options)` is the version. If not, the program with the icon looks by itself:
+
+```rust
+let wanted = Wanted { automatic: true, preview: false };
+let watch = Watch::start(app, wanted, move |release| { /* note its `name()` for the panel */ });
+tray.notify("CAN Bench 1.3.0 is available", "Click here to update."); // once for each version
+```
+
+If `page` or `prompt` returns `Asked::Restart`, close the window and call `updates.restart()` after `eframe::run_native`; if it returns `Asked::Close`, only close it.
 
 How an update is installed depends on how the app was installed, which is found out by itself:
 

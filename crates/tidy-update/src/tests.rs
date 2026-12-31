@@ -433,3 +433,46 @@ fn a_real_repository() {
     let r = u.available(false).unwrap();
     assert!(u.asset(r).unwrap().sha256.is_some());
 }
+
+#[test]
+fn the_next_look() {
+    let folder = Folder::new("due");
+    let mut u = portable(&folder.0, release_server("x", Vec::new(), None, None));
+    assert_eq!(u.due(), Some(Duration::ZERO));
+    u.check(|| ());
+    assert_eq!(u.due(), None);
+    wait(&mut u);
+    let next = u.due().unwrap();
+    assert!(next <= EVERY && next > EVERY - Duration::from_secs(60), "{next:?}");
+    // Sooner after one that failed.
+    u.app.api = "http://127.0.0.1:1".into();
+    u.check(|| ());
+    assert!(matches!(wait(&mut u), Progress::Failed(_)));
+    assert!(u.due().unwrap() <= SOON);
+    // The list from before is still there.
+    assert_eq!(u.releases().len(), 1);
+}
+
+#[test]
+fn a_watch_tells_of_news_once() {
+    let folder = Folder::new("watch");
+    let (name, data) = archive();
+    let u = portable(&folder.0, release_server(&name, data, None, None));
+    let (tell, hear) = std::sync::mpsc::channel();
+    let wanted = |automatic| Wanted { automatic, preview: false };
+    // Again and again, as fast as it goes.
+    let every = Duration::from_millis(20);
+    let watch = Watch::with(u, wanted(false), every, move |r| {
+        let _ = tell.send(r.map(|r| r.tag.clone()));
+    });
+    let long = Duration::from_secs(30);
+    assert!(hear.recv_timeout(Duration::from_millis(100)).is_err());
+    watch.want(wanted(true));
+    assert_eq!(hear.recv_timeout(long).unwrap().as_deref(), Some("v2.0.0"));
+    assert!(hear.recv_timeout(Duration::from_millis(200)).is_err());
+    watch.want(wanted(false));
+    assert_eq!(hear.recv_timeout(long).unwrap(), None);
+    // Its thread ends.
+    drop(watch);
+    assert!(matches!(hear.recv_timeout(long), Err(std::sync::mpsc::RecvTimeoutError::Disconnected)));
+}

@@ -1,14 +1,21 @@
-//! A page for updating an app, with the controls of [`tidy_ui`].
+//! Tells about updates of an app and installs them, with the controls of
+//! [`tidy_ui`]: a page, a dialog, and a button for the list of pages.
 //!
 //! ```no_run
 //! use tidy_update_ui::{Asked, Options, Updates, update::App};
 //!
 //! # struct Settings { updates: Options }
 //! # fn frame(ui: &mut tidy_ui::egui::Ui, updates: &mut Updates, settings: &mut Settings) {
-//! // Once per frame, also when the page is not shown:
+//! // Once per frame, also when the page is not shown. Looks for updates when
+//! // the app starts and every six hours:
 //! updates.poll(ui.ctx(), &settings.updates);
+//! // In the list of pages, for as long as there is an update:
+//! updates.reminder(ui, &settings.updates);
 //! // In the page. The app keeps the options with its settings.
-//! if let Some(asked) = updates.page(ui, &mut settings.updates) {
+//! let mut asked = updates.page(ui, &mut settings.updates);
+//! // On every page, last. Opens by itself once for each new version:
+//! asked = asked.or(updates.prompt(ui, &settings.updates));
+//! if let Some(asked) = asked {
 //!     // Save and close the window. Then, after `eframe::run_native`, call
 //!     // `updates.restart()` if it is `Asked::Restart`.
 //! }
@@ -16,10 +23,12 @@
 //! # let updates = Updates::new("CAN Bench", App::new("clawntl/can-bench", "can-bench", "0.3.9"));
 //! ```
 
-use std::time::SystemTime;
+mod notes;
 
-use tidy_ui::egui::{self, RichText, Ui};
-use tidy_ui::{Button, Glyph, Row, Theme, theme};
+use std::time::{Duration, SystemTime};
+
+use tidy_ui::egui::{self, Ui};
+use tidy_ui::{Button, Glyph, Row};
 pub use tidy_update as update;
 use tidy_update::{App, Kind, Progress, Release, Updater};
 
@@ -28,7 +37,7 @@ use tidy_update::{App, Kind, Progress, Release, Updater};
 pub struct Options {
     /// Offer pre-releases as well.
     pub preview: bool,
-    /// Look for updates when the app starts.
+    /// Look for updates when the app starts, and every six hours.
     pub automatic: bool,
 }
 
@@ -38,7 +47,11 @@ impl Default for Options {
     }
 }
 
-/// What the page wants from the app.
+/// A look this long ago is as good as a new one when the window comes to the
+/// front.
+const RECENT: Duration = Duration::from_secs(600);
+
+/// What the page or the dialog wants from the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asked {
     /// Close, then start again with [`Updates::restart`].
@@ -52,12 +65,16 @@ pub struct Updates {
     /// Of the app, for people.
     name: String,
     updater: Updater,
-    /// The first look is done, or not wanted.
-    looked: bool,
     /// The list has been asked for in the page.
     by_hand: bool,
     /// The release in the version list, by its tag.
     chosen: Option<String>,
+    /// The newest release that the user has been told about, by its tag.
+    told: Option<String>,
+    /// The dialog is open.
+    open: bool,
+    /// The window was in front in the last frame.
+    front: bool,
 }
 
 impl Updates {
@@ -68,7 +85,15 @@ impl Updates {
 
     /// With an [`Updater`] of the app's own making.
     pub fn with(name: &str, updater: Updater) -> Self {
-        Self { name: name.into(), updater, looked: false, by_hand: false, chosen: None }
+        Self {
+            name: name.into(),
+            updater,
+            by_hand: false,
+            chosen: None,
+            told: None,
+            open: false,
+            front: false,
+        }
     }
 
     /// The updater itself.
@@ -76,13 +101,29 @@ impl Updates {
         &self.updater
     }
 
-    /// Call it once per frame. Looks for updates the first time, if the user
-    /// wants that.
+    /// Call it once per frame. If the user wants that, it looks for updates
+    /// the first time and then every six hours ([`update::EVERY`]), and when
+    /// the window comes to the front: something else, such as an icon next to
+    /// the clock, may have told the user about one that it does not know yet.
     pub fn poll(&mut self, ctx: &egui::Context, options: &Options) {
-        if !std::mem::replace(&mut self.looked, true) && options.automatic {
-            self.check(ctx);
-        }
         self.updater.poll();
+        let front = ctx.input(|i| i.focused);
+        let came = !std::mem::replace(&mut self.front, front) && front;
+        if !options.automatic {
+            return;
+        }
+        // Not each time that the user changes between windows.
+        let recent = |at: SystemTime| at.elapsed().is_ok_and(|ago| ago < RECENT);
+        let old = came && !self.updater.checked().is_some_and(recent);
+        match self.updater.due().map(|wait| if old { Duration::ZERO } else { wait }) {
+            Some(wait) if wait.is_zero() => {
+                self.by_hand = false;
+                self.check(ctx);
+            }
+            // A window that nobody uses has no frames otherwise.
+            Some(wait) => ctx.request_repaint_after(wait),
+            None => {}
+        }
     }
 
     /// Whether there is a newer version, for example for a dot in a list of
@@ -118,7 +159,7 @@ impl Updates {
         });
         tidy_ui::card(ui, Some("Options"), |ui| {
             let name = "Check for updates automatically";
-            tidy_ui::row(ui, name, "Once, when the window opens", |ui| {
+            tidy_ui::row(ui, name, "When it starts, and every 6 hours", |ui| {
                 tidy_ui::switch(ui, name, &mut options.automatic)
             });
             tidy_ui::rule(ui);
@@ -133,18 +174,128 @@ impl Updates {
                 self.versions(ui, &progress);
             });
         });
-        // What is new in the chosen version, or else in the one on offer.
+        // It says so here: no need for the dialog.
+        if let Some(r) = &newer {
+            self.told = Some(r.tag.clone());
+        }
+        // What is new in the chosen version, or else in the one on offer, or
+        // in this one.
         let releases = self.updater.releases();
         let chosen = releases.iter().find(|r| Some(&r.tag) == self.chosen.as_ref());
-        if let Some(release) = chosen.or(newer.as_ref()) {
-            tidy_ui::title(ui, &format!("What's new in {}", release.name()));
-            let height = (ui.available_height() - 8.0).max(120.0);
-            egui::ScrollArea::vertical()
-                .id_salt("notes")
-                .max_height(height)
-                .auto_shrink([false, true])
-                .show(ui, |ui| notes(ui, &release.notes));
+        let this = || releases.iter().find(|r| self.updater.is_current(r));
+        if let Some(release) = chosen.or(newer.as_ref()).or_else(this) {
+            let title = format!("What's new in {}", release.name());
+            tidy_ui::card(ui, Some(&title), |ui| {
+                ui.add_space(6.0);
+                scroll(ui, (ui.available_height() - 20.0).max(100.0), release);
+                ui.add_space(6.0);
+            });
         }
+        asked
+    }
+
+    /// The version that the user can update to, for a [`notice`].
+    pub fn newer(&self, options: &Options) -> Option<String> {
+        self.updater.available(options.preview).map(Release::name)
+    }
+
+    /// A button for the bottom of the list of pages, while there is a newer
+    /// version. It opens the dialog of [`Updates::prompt`]. Takes no room if
+    /// there is nothing to say.
+    pub fn reminder(&mut self, ui: &mut Ui, options: &Options) {
+        let name = self.updater.available(options.preview).map(Release::name);
+        let (icon, text) = match self.updater.progress() {
+            Progress::Installed => (Glyph::Reset, "Restart to update".into()),
+            Progress::Downloading(..) | Progress::Installing | Progress::Quit => {
+                (Glyph::Download, "Updating\u{2026}".into())
+            }
+            _ => match name {
+                Some(name) => (Glyph::Download, format!("Update to {name}")),
+                None => return,
+            },
+        };
+        if tidy_ui::wide_button(ui, icon, &text, Button::Primary).clicked() {
+            self.open = true;
+        }
+    }
+
+    /// Whether [`Updates::reminder`] shows something, to leave room for it.
+    pub fn reminds(&self, options: &Options) -> bool {
+        use Progress::{Downloading, Installed, Installing, Quit};
+        self.available(options)
+            || matches!(self.updater.progress(), Downloading(..) | Installing | Installed | Quit)
+    }
+
+    /// Call it on every page, after everything else. Asks the user to update,
+    /// in a dialog that opens by itself once for each new version, unless the
+    /// page has said so, and with the button of [`Updates::reminder`].
+    pub fn prompt(&mut self, ui: &mut Ui, options: &Options) -> Option<Asked> {
+        let progress = self.updater.progress().clone();
+        let newer = self.updater.available(options.preview).cloned();
+        if let Some(r) = newer.as_ref().filter(|r| Some(&r.tag) != self.told.as_ref()) {
+            self.told = Some(r.tag.clone());
+            self.open = true;
+        }
+        let mut asked = (progress == Progress::Quit).then_some(Asked::Close);
+        let Some(r) = newer.filter(|_| self.open) else {
+            return asked;
+        };
+        let mut open = true;
+        let mut close = false;
+        let title = format!("{} {} is available", self.name, r.name());
+        tidy_ui::dialog(ui, &title, 440.0, &mut open, |ui| {
+            tidy_ui::note(ui, &format!("You have version {}.", self.updater.app().version));
+            ui.add_space(8.0);
+            tidy_ui::groove(ui, |ui| {
+                egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                    scroll(ui, 260.0, &r);
+                });
+            });
+            ui.add_space(8.0);
+            let managed = matches!(self.updater.kind(), Kind::Managed(_));
+            let error = match &progress {
+                Progress::Failed(e) if self.by_hand => Some(e.to_string()),
+                _ => None,
+            };
+            if let Some(e) = &error {
+                tidy_ui::error(ui, e);
+                ui.add_space(4.0);
+            }
+            if let Progress::Downloading(done, all) = progress {
+                tidy_ui::note(ui, &format!("Downloading: {} of {}", megabytes(done), megabytes(all)));
+                tidy_ui::progress(ui, "Download", done as f32 / all.max(1) as f32);
+                ui.add_space(6.0);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match progress {
+                Progress::Installed => {
+                    if tidy_ui::button(ui, "Restart now", Button::Primary).clicked() {
+                        asked = Some(Asked::Restart);
+                    }
+                    close = tidy_ui::button(ui, "Later", Button::Normal).clicked();
+                }
+                Progress::Downloading(..) | Progress::Installing | Progress::Quit => {
+                    close = tidy_ui::button(ui, "Hide", Button::Normal).clicked();
+                    if progress == Progress::Installing {
+                        tidy_ui::note(ui, "Installing. The system may ask for your permission.");
+                    }
+                }
+                _ => {
+                    let text = match (managed, &error) {
+                        (true, _) => "Open release page",
+                        (false, Some(_)) => "Try again",
+                        (false, None) => "Update now",
+                    };
+                    // Not while it looks again.
+                    let ready = !self.updater.busy();
+                    if tidy_ui::button_enabled(ui, ready, text, Button::Primary).clicked() {
+                        self.install(ui, &r.tag, &r.page);
+                        close = managed;
+                    }
+                    close |= tidy_ui::button(ui, "Later", Button::Normal).clicked();
+                }
+            });
+        });
+        self.open = open && !close;
         asked
     }
 
@@ -287,57 +438,28 @@ fn ago(at: SystemTime) -> String {
     }
 }
 
-/// Release notes: the parts of Markdown that are common in them.
-fn notes(ui: &mut Ui, markdown: &str) {
-    let t = Theme::of(ui.ctx());
-    if markdown.trim().is_empty() {
-        tidy_ui::note(ui, "This release has no notes.");
-        return;
-    }
-    for line in markdown.lines() {
-        let text = line.trim();
-        if text.is_empty() {
-            ui.add_space(4.0);
-        } else if let Some(title) = text.strip_prefix('#') {
-            let title = plain(title.trim_start_matches('#').trim());
-            ui.label(RichText::new(title).font(theme::semibold(tidy_ui::size::BODY)).color(t.text));
-        } else if let Some(item) = text.strip_prefix("- ").or_else(|| text.strip_prefix("* ")) {
-            let deeper = (line.len() - line.trim_start().len()).min(8) as f32 * 6.0;
-            ui.horizontal_top(|ui| {
-                ui.add_space(6.0 + deeper);
-                ui.label(RichText::new("\u{2022}").color(t.dim));
-                ui.add(egui::Label::new(RichText::new(plain(item)).color(t.text)).wrap());
-            });
-        } else {
-            ui.add(egui::Label::new(RichText::new(plain(text)).color(t.text)).wrap());
-        }
-    }
-}
-
-/// Without the signs for bold and code, and links as their text.
-fn plain(text: &str) -> String {
-    let mut rest = text.replace("**", "").replace('`', "");
-    let mut out = String::new();
-    while let Some(open) = rest.find('[') {
-        let link = rest[open..].find("](").and_then(|middle| {
-            let end = rest[open + middle..].find(')')?;
-            Some((open + middle, open + middle + end))
+/// The notes of a release, up to this height.
+fn scroll(ui: &mut Ui, height: f32, release: &Release) {
+    egui::ScrollArea::vertical()
+        .id_salt(("notes", &release.tag))
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            // Clear of the bar.
+            ui.set_max_width(ui.available_width() - 8.0);
+            notes::show(ui, &release.notes);
         });
-        let Some((middle, end)) = link else { break };
-        out += &rest[..open];
-        out += &rest[open + 1..middle];
-        rest = rest[end + 1..].into();
-    }
-    out + &rest
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn notes_without_signs() {
-        assert_eq!(plain("**Fixed** `x` in [#12](https://a.b/12), and [this]"), "Fixed x in #12, and [this]");
-        assert_eq!(plain("a [b](c"), "a [b](c");
-    }
+/// Says that there is a newer version, with a button: for the panel of an icon
+/// next to the clock (`tidy-tray`), which learns of it from an
+/// [`update::Watch`]. True once the button is pressed; the app then opens its
+/// window, where [`Updates::prompt`] does the rest.
+pub fn notice(ui: &mut Ui, version: &str) -> bool {
+    let pressed = tidy_ui::card(ui, None, |ui| {
+        tidy_ui::row(ui, "Update available", &format!("Version {version}"), |ui| {
+            tidy_ui::button(ui, "Update", Button::Primary).clicked()
+        })
+    });
+    pressed.inner
 }

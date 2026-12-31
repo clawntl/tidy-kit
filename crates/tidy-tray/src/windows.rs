@@ -32,9 +32,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_SELECT,
-    NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect,
-    Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME, NIIF_USER,
+    NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIN_BALLOONUSERCLICK, NIN_SELECT, NINF_KEY,
+    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
@@ -53,6 +53,8 @@ use crate::{Panel, SHADOW, Screen};
 const ICON: u32 = WM_APP + 1;
 /// The text under the pointer has changed.
 const TIP: u32 = WM_APP + 2;
+/// There is a notification to show.
+const SAY: u32 = WM_APP + 4;
 /// There is something noted down.
 const LOOK: u32 = WM_APP + 3;
 
@@ -79,6 +81,8 @@ pub struct Tray {
     /// The window's handle, as a number: other threads only post to it.
     window: usize,
     tip: Arc<Mutex<String>>,
+    /// The title and the text of a notification.
+    said: Arc<Mutex<Option<[String; 2]>>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -93,17 +97,26 @@ impl Tray {
     ) -> io::Result<Self> {
         let tip = Arc::new(Mutex::new(tip.to_owned()));
         let (tell, hear) = channel();
-        let shared = tip.clone();
+        let said = Arc::default();
+        let shared = (tip.clone(), Arc::clone(&said));
         let work = move || run(shared, width, Box::new(ui), |window| drop(tell.send(window)));
         let thread = std::thread::Builder::new().name("tray".into()).spawn(work)?;
         let window = hear.recv().unwrap_or_else(|_| Err(io::Error::other("its thread ended")))?;
-        Ok(Self { window, tip, thread: Some(thread) })
+        Ok(Self { window, tip, said, thread: Some(thread) })
     }
 
     /// Changes the text for when the pointer is on the icon.
     pub fn tip(&self, text: &str) {
         text.clone_into(&mut self.tip.lock().unwrap_or_else(PoisonError::into_inner));
         post(self.window as HWND, TIP);
+    }
+
+    /// Shows a notification of Windows, without a sound. A click on it opens
+    /// the panel. Windows shows none while the user does not want any. Only
+    /// for what the user has to know and would not see otherwise.
+    pub fn notify(&self, title: &str, text: &str) {
+        *self.said.lock().unwrap_or_else(PoisonError::into_inner) = Some([title.into(), text.into()]);
+        post(self.window as HWND, SAY);
     }
 }
 
@@ -131,6 +144,7 @@ enum News {
     /// Explorer has started again, or the icon could not be added before.
     Add,
     Tip,
+    Say,
     Paint,
     Input(egui::Event),
     Close,
@@ -144,9 +158,21 @@ thread_local! {
     static TASKBAR: Cell<u32> = const { Cell::new(0) };
 }
 
+type Shared = (Arc<Mutex<String>>, Arc<Mutex<Option<[String; 2]>>>);
+
 struct Icon {
     window: HWND,
     tip: Arc<Mutex<String>>,
+    said: Arc<Mutex<Option<[String; 2]>>>,
+}
+
+/// Puts a text into a field of Windows. One less than there is room for: it
+/// has to end with a zero.
+fn fill(field: &mut [u16], text: &str) {
+    let room = field.len() - 1;
+    for (to, from) in field[..room].iter_mut().zip(text.encode_utf16()) {
+        *to = from;
+    }
 }
 
 impl Icon {
@@ -160,14 +186,9 @@ impl Icon {
             hIcon: load_icon(),
             ..Default::default()
         };
-        // A copy, as the structure is packed for 32 bits. One less than there
-        // is room for: it has to end with a zero.
+        // A copy, as the structure is packed for 32 bits.
         let mut text = data.szTip;
-        let room = text.len() - 1;
-        let tip = self.tip.lock().unwrap_or_else(PoisonError::into_inner);
-        for (to, from) in text[..room].iter_mut().zip(tip.encode_utf16()) {
-            *to = from;
-        }
+        fill(&mut text, &self.tip.lock().unwrap_or_else(PoisonError::into_inner));
         data.szTip = text;
         data
     }
@@ -191,6 +212,27 @@ impl Icon {
     fn update(&self) {
         // SAFETY: as in `add`.
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.data()) };
+    }
+
+    /// The notification to show, if there is one.
+    fn notification(&self) -> Option<NOTIFYICONDATAW> {
+        let [title, text] = self.said.lock().unwrap_or_else(PoisonError::into_inner).take()?;
+        let mut data = self.data();
+        data.uFlags |= NIF_INFO;
+        // With the icon of the program.
+        data.dwInfoFlags = NIIF_USER | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+        let (mut to_title, mut to_text) = (data.szInfoTitle, data.szInfo);
+        fill(&mut to_title, &title);
+        fill(&mut to_text, &text);
+        (data.szInfoTitle, data.szInfo) = (to_title, to_text);
+        Some(data)
+    }
+
+    fn say(&self) {
+        if let Some(data) = self.notification() {
+            // SAFETY: as in `add`.
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+        }
     }
 
     fn remove(&self) {
@@ -393,7 +435,7 @@ fn show(window: HWND, image: &ColorImage, at: POINT, alpha: u8) {
     }
 }
 
-fn run(tip: Arc<Mutex<String>>, width: f32, mut content: Content, tell: impl FnOnce(io::Result<usize>)) {
+fn run((tip, said): Shared, width: f32, mut content: Content, tell: impl FnOnce(io::Result<usize>)) {
     let class = wide("TidyTray");
     // SAFETY: the texts end with a zero and outlive the calls; `wndproc` is a
     // static function; the window belongs to this thread.
@@ -417,7 +459,7 @@ fn run(tip: Arc<Mutex<String>>, width: f32, mut content: Content, tell: impl FnO
     if window.is_null() {
         return tell(Err(io::Error::last_os_error()));
     }
-    let icon = Icon { window, tip };
+    let icon = Icon { window, tip, said };
     icon.add();
     tell(Ok(window as usize));
     let mut shown: Option<Shown> = None;
@@ -443,6 +485,7 @@ fn run(tip: Arc<Mutex<String>>, width: f32, mut content: Content, tell: impl FnO
                 }
                 News::Add => icon.add(),
                 News::Tip => icon.update(),
+                News::Say => icon.say(),
                 News::Paint => paint = true,
                 News::Input(event) => {
                     if let Some(shown) = &mut shown {
@@ -522,12 +565,14 @@ unsafe extern "system" fn wndproc(window: HWND, message: u32, wparam: WPARAM, lp
     match message {
         ICON => {
             const WITH_KEY: u32 = NIN_SELECT | NINF_KEY;
-            if matches!(lparam as u32 & 0xFFFF, WM_CONTEXTMENU | NIN_SELECT | WITH_KEY) {
+            if matches!(lparam as u32 & 0xFFFF, WM_CONTEXTMENU | NIN_SELECT | WITH_KEY | NIN_BALLOONUSERCLICK)
+            {
                 note(News::Open);
                 wake();
             }
         }
         TIP => note(News::Tip),
+        SAY => note(News::Say),
         LOOK => {}
         WM_TIMER if wparam == RETRY => note(News::Add),
         WM_TIMER => note(News::Paint),
@@ -646,6 +691,20 @@ mod tests {
         // SAFETY: the window of the thread above; the message has no pointers.
         unsafe { SendNotifyMessageW(window, ICON, 0, NIN_SELECT as LPARAM) };
         assert_eq!(noted.recv_timeout(Duration::from_secs(5)), Ok(true));
+    }
+
+    /// Nothing is shown: only what Windows would get.
+    #[test]
+    fn a_notification_is_said_once() {
+        let said = Arc::new(Mutex::new(Some(["Title".into(), "x".repeat(300)])));
+        let icon = Icon { window: null_mut(), tip: Arc::default(), said };
+        let data = icon.notification().unwrap();
+        let (title, text, flags) = (data.szInfoTitle, data.szInfo, data.uFlags);
+        assert_eq!(String::from_utf16_lossy(&title[..6]), "Title\0");
+        // Cut off, and still with its end.
+        assert_eq!((text[254], text[255]), (u16::from(b'x'), 0));
+        assert_ne!(flags & NIF_INFO, 0);
+        assert!(icon.notification().is_none());
     }
 
     #[test]

@@ -23,7 +23,9 @@
 //! download is compared with the SHA-256 that GitHub reports for it (or that a
 //! `SHA256SUMS` file in the release has), and is not used without one.
 //!
-//! Nothing happens unless the app asks: there is no background service.
+//! Nothing happens unless the app asks: there is no background service. An app
+//! that is open for long asks again when [`Updater::due`] says so, and one that
+//! has a program without a window can have that keep a [`Watch`].
 //!
 //! The first version was written from the updaters of the author's CAN Bench
 //! 0.3.9 (`app/src/update.rs`) and OpenPeriph 0.6.6 (`src/selfupdate.rs`).
@@ -32,13 +34,20 @@ mod files;
 mod install;
 mod net;
 mod release;
+mod watch;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 pub use install::Kind;
 pub use release::{Asset, Release};
+pub use watch::{Wanted, Watch};
+
+/// How long after a look for updates the next one is due.
+pub const EVERY: Duration = Duration::from_secs(6 * 3600);
+/// The same after one that failed: the network may be back.
+const SOON: Duration = Duration::from_secs(1800);
 
 /// What went wrong, for the user to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +137,9 @@ pub struct Updater {
     kind: Kind,
     releases: Vec<Release>,
     checked: Option<SystemTime>,
+    /// When it last asked, and whether that failed.
+    asked: Option<Instant>,
+    lost: bool,
     progress: Progress,
     events: Option<Receiver<Event>>,
 }
@@ -136,6 +148,13 @@ impl Updater {
     /// Call it at the start of the program: it also deletes what the last
     /// update has left.
     pub fn new(app: App) -> Self {
+        let updater = Self::looking(app);
+        files::clean_up(&updater.app, &updater.exe, &updater.kind);
+        updater
+    }
+
+    /// Without touching any files.
+    fn looking(app: App) -> Self {
         let exe = std::env::current_exe().unwrap_or_default();
         let exe = match exe.canonicalize() {
             // Windows' answer is of the form \\?\C:\..., which not every
@@ -148,8 +167,17 @@ impl Updater {
     }
 
     fn at(app: App, exe: PathBuf, kind: Kind) -> Self {
-        files::clean_up(&app, &exe, &kind);
-        Self { app, exe, kind, releases: Vec::new(), checked: None, progress: Progress::Idle, events: None }
+        Self {
+            app,
+            exe,
+            kind,
+            releases: Vec::new(),
+            checked: None,
+            asked: None,
+            lost: false,
+            progress: Progress::Idle,
+            events: None,
+        }
     }
 
     /// The app this is for.
@@ -215,9 +243,25 @@ impl Updater {
         install::asset(&self.kind, std::env::consts::OS, std::env::consts::ARCH, release, self.app.name())
     }
 
+    /// In how long to look for updates again, for an app that does so by
+    /// itself: at once if it has not yet, else [`EVERY`] few hours, or sooner
+    /// after a look that failed. `None` while it does something, or has
+    /// installed an update.
+    pub fn due(&self) -> Option<Duration> {
+        if self.busy() || matches!(self.progress, Progress::Installed | Progress::Quit) {
+            return None;
+        }
+        let wait = if self.lost { SOON } else { EVERY };
+        Some(self.asked.map_or(Duration::ZERO, |at| wait.saturating_sub(at.elapsed())))
+    }
+
     /// Reads the list of releases. `wake` is called when there is something
     /// to [`poll`](Self::poll).
     pub fn check(&mut self, wake: impl Fn() + Send + 'static) {
+        if self.busy() {
+            return;
+        }
+        self.asked = Some(Instant::now());
         let app = self.app.clone();
         self.work(Progress::Checking, wake, move |tell| {
             tell(Event::Releases(release::list(&app)));
@@ -276,10 +320,14 @@ impl Updater {
             match events.try_recv() {
                 Ok(Event::Releases(Ok(releases))) => {
                     self.releases = releases;
+                    self.lost = false;
                     self.checked = Some(SystemTime::now());
                     self.progress = Progress::Idle;
                 }
-                Ok(Event::Releases(Err(e))) => self.progress = Progress::Failed(e),
+                Ok(Event::Releases(Err(e))) => {
+                    self.lost = true;
+                    self.progress = Progress::Failed(e);
+                }
                 Ok(Event::Progress(p)) => self.progress = p,
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {

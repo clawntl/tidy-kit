@@ -97,3 +97,43 @@ fn from_the_look_to_the_choice() {
     w.get_by_label("What's new in 0.9.0");
     w.get_by_label("First");
 }
+
+/// Without the page: the dialog comes by itself, once, and with the button.
+#[test]
+fn a_new_version_is_announced_once() {
+    let mut app = App::new("me/tool", "tool", "0.9.0");
+    app.api = server();
+    let state = State { updates: Updates::new("Tool", app), options: Options::default(), ready: false };
+    let mut w = Harness::builder().with_size([900.0, 700.0]).build_ui_state(
+        |ui: &mut egui::Ui, s: &mut State| {
+            if !std::mem::replace(&mut s.ready, true) {
+                tidy_ui::theme::install(ui.ctx());
+                return;
+            }
+            s.updates.poll(ui.ctx(), &s.options);
+            s.updates.reminder(ui, &s.options);
+            assert_eq!(s.updates.prompt(ui, &s.options), None);
+        },
+        state,
+    );
+    const TITLE: &str = "Tool 1.0.0 is available";
+    let end = Instant::now() + Duration::from_secs(30);
+    // Not `run`: the next look is due in hours, which it would wait for.
+    while w.query_by_label(TITLE).is_none() {
+        assert!(Instant::now() < end);
+        w.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let steps = |w: &mut Harness<State>| (0..40).for_each(|_| w.step());
+    steps(&mut w);
+    w.get_by_label("You have version 0.9.0.");
+    w.get_by_label("Faster");
+    w.get_by_label("Update now");
+    w.get_by_label("Later").click();
+    steps(&mut w);
+    assert!(w.query_by_label(TITLE).is_none());
+    // The button stays, and brings it back.
+    w.get_by_label("Update to 1.0.0").click();
+    steps(&mut w);
+    w.get_by_label(TITLE);
+}
