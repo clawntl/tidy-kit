@@ -5,7 +5,8 @@ The kit behind the author's desktop apps: how they look, start, keep their setti
 | Crate | What it is | Depends on |
 |---|---|---|
 | `tidy-theme` | colours (light, dark), sizes, fonts | egui |
-| `tidy-ui` | controls and the parts of a settings page | egui, `tidy-theme` |
+| `tidy-icons` | the icons that all apps share, as drawings | nothing |
+| `tidy-ui` | controls and the parts of a settings page | egui, `tidy-theme`, `tidy-icons` |
 | `tidy-update` | updates an app from its GitHub releases (Windows, Linux, macOS) | no UI, works in any app |
 | `tidy-update-ui` | the page, the dialog and the button for that, release notes, and a line for the tray panel (`notice`) | `tidy-ui`, `tidy-update` |
 | `tidy-app` | starts an app: window, icon, one at a time, without its window, with Windows (`startup.rs`), `--screenshot` | eframe |
