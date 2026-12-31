@@ -18,6 +18,17 @@ The kit behind the author's desktop apps: how they look, start, keep their setti
 
 Apps that use it: RustMouse (`bins/ui`; `bins/rmservice` for `tidy-store` and the tray panel) and OpenPeriph (window and tray panel). CAN Bench and Open Logic are to follow; they need egui 0.38 for the UI crates, but not for `tidy-update`.
 
+## Mockups first
+
+The owner's rule (2026-12-31), for the kit and for every app that uses it: **before you create or change a user interface, make mockups and let the owner choose.** Build it only after that.
+
+- Show several options that really differ, not one idea in four colours, with letters or numbers to choose by, and say which one you recommend. If none is right, ask what is off and make others.
+- Draw them with the kit's real controls and realistic texts, in both themes: a scratch example that calls `tidy_tray::picture` gives a picture without a window. Do not commit it.
+- Show the pictures to the owner, not only a description.
+- No need for it if the owner has said exactly what they want, or to repair something so that it looks as it was meant to. Show a picture of the result then, too.
+
+Each app's own `CLAUDE.md` has this rule as well, because work on an app does not read this file. Add it to a new app.
+
 ## The look: "floating plates"
 
 Keep to these rules; the owner chose them:
@@ -32,7 +43,7 @@ Keep to these rules; the owner chose them:
 - What is connected or running goes into the `status_bar` along the bottom of the window. Green (`good`) is only for its dots, and in release notes.
 - Handles of sliders and switches are round. The dark theme is dark grey, not black.
 - Movement is short and quiet (`motion.rs`, 0.16 s at most) and never has to be waited for: new content fades in (`appear`), a card glides to its new height, highlights fade. What did not change stays still. All of it stops when `animation_time` is zero, which `tidy-app` sets when animations are off in Windows, and for `--screenshot`.
-- Release notes (`notes.rs` of `tidy-update-ui`) are like a document, which the owner chose from many: the version large, then the groups New (`good`), Improved (`accent`) and Fixed (`warning`), and in them a bold title for each change with one short sentence below it. No boxes, no tables, much room. Write the `CHANGELOG.md` of every app that way (README, "Release an app").
+- Release notes (`notes.rs` of `tidy-update-ui`) are like a document, which the owner chose from many: the version large with its date, then the groups New (`good`), Improved (`accent`) and Fixed (`warning`), and in them a bold title for each change with one short sentence below it. No boxes, no tables, much room. On the page they are in one card with the state and the update button, above the options. Write the `CHANGELOG.md` of every app that way (README, "Release an app").
 - Texts are short, plain and professional: "Other applications", "System"; not "Everything else", "Like Windows".
 
 ## Rules for the code

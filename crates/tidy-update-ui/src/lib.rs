@@ -75,6 +75,8 @@ pub struct Updates {
     open: bool,
     /// The window was in front in the last frame.
     front: bool,
+    /// Height of what is below the notes on the page.
+    below: f32,
 }
 
 impl Updates {
@@ -93,6 +95,7 @@ impl Updates {
             told: None,
             open: false,
             front: false,
+            below: 240.0,
         }
     }
 
@@ -150,13 +153,28 @@ impl Updates {
             asked = Some(Asked::Close);
         }
         let newer = self.updater.available(options.preview).cloned();
+        // The chosen version, or else the one on offer, or this one.
+        let releases = self.updater.releases();
+        let chosen = releases.iter().find(|r| Some(&r.tag) == self.chosen.as_ref());
+        let this = || releases.iter().find(|r| self.updater.is_current(r));
+        let shown = chosen.or(newer.as_ref()).or_else(this).cloned();
+        let bottom = ui.available_rect_before_wrap().bottom();
         tidy_ui::card(ui, None, |ui| {
             ui.add_space(6.0);
-            if self.status(ui, &progress, newer.as_ref()) {
+            if self.status(ui, &progress, newer.as_ref(), shown.as_ref()) {
                 asked = Some(Asked::Restart);
+            }
+            if let Some(release) = &shown {
+                ui.add_space(4.0);
+                tidy_ui::rule(ui);
+                ui.add_space(8.0);
+                // As high as leaves the options in sight.
+                let room = bottom - ui.cursor().top() - self.below - 34.0;
+                scroll(ui, room.max(120.0), release);
             }
             ui.add_space(6.0);
         });
+        let top = ui.cursor().top();
         tidy_ui::card(ui, Some("Options"), |ui| {
             let name = "Check for updates automatically";
             tidy_ui::row(ui, name, "When it starts, and every 6 hours", |ui| {
@@ -174,22 +192,14 @@ impl Updates {
                 self.versions(ui, &progress);
             });
         });
+        let below = ui.cursor().top() - top;
+        if (below - self.below).abs() > 0.5 {
+            self.below = below;
+            ui.ctx().request_discard("the options have another height");
+        }
         // It says so here: no need for the dialog.
         if let Some(r) = &newer {
             self.told = Some(r.tag.clone());
-        }
-        // What is new in the chosen version, or else in the one on offer, or
-        // in this one.
-        let releases = self.updater.releases();
-        let chosen = releases.iter().find(|r| Some(&r.tag) == self.chosen.as_ref());
-        let this = || releases.iter().find(|r| self.updater.is_current(r));
-        if let Some(release) = chosen.or(newer.as_ref()).or_else(this) {
-            tidy_ui::card(ui, Some("What's new"), |ui| {
-                ui.add_space(6.0);
-                // Without what comes below them, or a page that scrolls would too.
-                scroll(ui, (ui.available_height() - 28.0).max(100.0), release);
-                ui.add_space(6.0);
-            });
         }
         asked
     }
@@ -244,8 +254,10 @@ impl Updates {
         let mut close = false;
         tidy_ui::dialog(ui, "Update available", 520.0, &mut open, |ui| {
             ui.add_space(4.0);
+            notes::head(ui, &r.name(), Some(&r));
+            ui.add_space(14.0);
             // Not higher than the window.
-            let room = ui.ctx().content_rect().height() - 220.0;
+            let room = ui.ctx().content_rect().height() - 270.0;
             scroll(ui, room.clamp(120.0, 440.0), &r);
             ui.add_space(12.0);
             let managed = matches!(self.updater.kind(), Kind::Managed(_));
@@ -295,35 +307,42 @@ impl Updates {
         asked
     }
 
-    /// The version, and the one thing to do about it. True to restart.
-    fn status(&mut self, ui: &mut Ui, progress: &Progress, newer: Option<&Release>) -> bool {
+    /// The version that the page shows, how things are, and the one thing to
+    /// do about it. True to restart.
+    fn status(
+        &mut self,
+        ui: &mut Ui,
+        progress: &Progress,
+        newer: Option<&Release>,
+        shown: Option<&Release>,
+    ) -> bool {
         let managed = matches!(self.updater.kind(), Kind::Managed(_));
-        let installed = format!("{} {}", self.name, self.updater.app().version);
-        let (title, hint) = match (progress, newer) {
-            (Progress::Checking, _) => (installed, "Checking for updates\u{2026}".into()),
-            (Progress::Downloading(done, all), _) => {
-                let text = format!("{} of {}", megabytes(*done), megabytes(*all));
-                ("Downloading the update".into(), text)
+        let installed = &self.updater.app().version;
+        let title = shown.map_or(installed.clone(), Release::name);
+        let current = shown.is_none_or(|r| self.updater.is_current(r));
+        let on_offer = newer.filter(|n| shown.is_some_and(|s| s.tag == n.tag));
+        let hint = match progress {
+            Progress::Checking => "Checking for updates\u{2026}".into(),
+            Progress::Downloading(done, all) => {
+                format!("Downloading: {} of {}", megabytes(*done), megabytes(*all))
             }
-            (Progress::Installing, _) => {
-                ("Installing the update".into(), "The system may ask for your permission.".into())
-            }
-            (Progress::Installed, _) => ("The update is installed".into(), "Restart to use it.".into()),
-            (Progress::Quit, _) => ("Installing the update".into(), "The window closes now.".into()),
+            Progress::Installing => "Installing. The system may ask for your permission.".into(),
+            Progress::Installed => "Installed. Restart to use it.".into(),
+            Progress::Quit => "Installing. The window closes now.".into(),
             // A look that nobody asked for fails quietly.
-            (Progress::Failed(e), _) if self.by_hand => (installed, e.to_string()),
-            (_, Some(r)) => {
-                (format!("{} {} is available", self.name, r.name()), format!("Installed: {installed}"))
-            }
+            Progress::Failed(e) if self.by_hand => e.to_string(),
+            _ if on_offer.is_some() => format!("Update available. You have {} {installed}.", self.name),
+            _ if !current => format!("You have {} {installed}.", self.name),
+            _ if newer.is_some() => "This is the version you have.".into(),
             _ => match self.updater.checked() {
-                Some(at) => (installed, format!("Up to date. Checked {}.", ago(at))),
-                None => (installed, "Not checked for updates yet.".into()),
+                Some(at) => format!("Up to date. Checked {}.", ago(at)),
+                None => "Not checked for updates yet.".into(),
             },
         };
         let mut restart = false;
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                tidy_ui::title(ui, &title);
+                notes::head(ui, &title, shown);
                 match progress {
                     Progress::Failed(_) if self.by_hand => tidy_ui::error(ui, &hint),
                     _ => tidy_ui::note(ui, &hint),
@@ -339,8 +358,13 @@ impl Updates {
                     return;
                 }
                 if let Some(r) = newer {
-                    let text = if managed { "Open release page" } else { "Update now" };
-                    if tidy_ui::icon_button(ui, Glyph::Download, text, Button::Primary).clicked() {
+                    let text = match (managed, on_offer) {
+                        (true, _) => "Open release page".into(),
+                        (false, Some(_)) => "Update now".into(),
+                        // Another one is shown.
+                        (false, None) => format!("Update to {}", r.name()),
+                    };
+                    if tidy_ui::icon_button(ui, Glyph::Download, &text, Button::Primary).clicked() {
                         self.install(ui, &r.tag, &r.page);
                     }
                 }

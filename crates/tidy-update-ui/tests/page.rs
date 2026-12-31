@@ -86,7 +86,8 @@ fn from_the_look_to_the_choice() {
     assert!(w.query_by_label("Update now").is_none());
     w.get_by_label("Preview").click();
     w.run();
-    w.get_by_label("Tool 1.1.0-beta.1 is available");
+    w.get_by_label("1.1.0-beta.1");
+    w.get_by_label("Update available. You have Tool 1.0.0.");
     w.get_by_label("Update now");
     w.get_by_label("Early");
     w.get_by_label("Versions").click();
@@ -94,8 +95,9 @@ fn from_the_look_to_the_choice() {
     // Taller than the list of three: all are there.
     w.get_by_label("0.9.0").click();
     w.run();
-    w.get_by_label("What's new");
     w.get_by_label("20 December 2026");
+    // The other one is still on offer.
+    w.get_by_label("Update to 1.1.0-beta.1");
     w.get_by_label("First");
 }
 

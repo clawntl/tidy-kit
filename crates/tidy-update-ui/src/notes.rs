@@ -68,26 +68,31 @@ fn blocks(markdown: &str) -> Vec<Block> {
     blocks
 }
 
-/// Shows what is new in a release: its number and date, then its notes.
-pub(crate) fn show(ui: &mut Ui, release: &Release) {
+/// The number of a version, large, and the date of its release if there is one.
+pub(crate) fn head(ui: &mut Ui, version: &str, release: Option<&Release>) {
     let t = Theme::of(ui.ctx());
-    ui.spacing_mut().item_spacing.y = 0.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        ui.label(RichText::new(release.name()).font(theme::semibold(size::DISPLAY)).color(t.text));
-        if let Some(date) = date(&release.date) {
+        ui.label(RichText::new(version).font(theme::semibold(size::DISPLAY)).color(t.text));
+        if let Some(date) = release.and_then(|r| date(&r.date)) {
             ui.label(RichText::new(date).color(t.dim));
         }
     });
+}
+
+/// Shows the notes of a release.
+pub(crate) fn show(ui: &mut Ui, release: &Release) {
+    let t = Theme::of(ui.ctx());
+    ui.spacing_mut().item_spacing.y = 0.0;
     let blocks = blocks(&release.notes);
     if blocks.is_empty() {
-        ui.add_space(8.0);
         tidy_ui::note(ui, "This release has no notes.");
     }
     // Of the group that the next items are in.
     let mut mark = t.dim;
     for (i, block) in blocks.iter().enumerate() {
         ui.add_space(match block {
+            _ if i == 0 => 0.0,
             Block::Title(_) => 20.0,
             _ => 12.0,
         });
