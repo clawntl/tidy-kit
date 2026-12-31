@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 egui.workspace = true
+tidy-icons.workspace = true
 tidy-theme.workspace = true
 
 [dev-dependencies]

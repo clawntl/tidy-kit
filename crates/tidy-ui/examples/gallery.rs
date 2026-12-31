@@ -72,6 +72,9 @@ impl eframe::App for Gallery {
             let pages =
                 [(0, Glyph::Picture, "Picture"), (1, Glyph::Drop, "Colour"), (2, Glyph::Gear, "Device")];
             tidy_ui::icon_tabs(ui, &mut self.view, &pages);
+            let presses =
+                [(0, Glyph::Short, "Short"), (1, Glyph::Long, "Long"), (2, Glyph::Double, "Double")];
+            tidy_ui::compact_tabs(ui, &mut self.view, &presses);
             tidy_ui::card(ui, Some("Settings"), |ui| {
                 tidy_ui::row(ui, "Dark theme", "", |ui| tidy_ui::switch(ui, "Dark theme", &mut self.dark));
                 tidy_ui::rule(ui);

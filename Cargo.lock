@@ -2812,6 +2812,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tidy-icons"
+version = "0.1.0"
+
+[[package]]
 name = "tidy-pack"
 version = "0.1.0"
 dependencies = [
@@ -2878,6 +2882,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "tidy-icons",
  "tidy-theme",
 ]
 

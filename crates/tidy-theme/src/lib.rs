@@ -75,9 +75,9 @@ pub mod size {
     /// Height of buttons, fields and segments.
     pub const CONTROL: f32 = 30.0;
     /// Height of tabs with a picture above each name.
-    pub const TABS: f32 = 62.0;
+    pub const TABS: f32 = 50.0;
     /// Width and height of the picture in such a tab.
-    pub const TAB_ICON: f32 = 22.0;
+    pub const TAB_ICON: f32 = 17.0;
     /// Height of a row in a list or in the list of pages.
     pub const ROW: f32 = 34.0;
     /// Width of a field for a word.

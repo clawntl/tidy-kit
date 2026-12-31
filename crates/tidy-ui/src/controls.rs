@@ -123,26 +123,49 @@ pub fn switch(ui: &mut Ui, name: &str, on: &mut bool) -> Response {
 /// A choice of a few, side by side in one groove. True if it changed.
 pub fn segments<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
     let options: Vec<_> = options.iter().map(|(option, text)| (option, None, *text)).collect();
-    choice(ui, value, &options, size::CONTROL + 2.0)
+    choice(ui, value, &options, Parts::Line)
 }
 
-/// The groove of [`segments`] and [`icon_tabs`]. With pictures, all parts are equally wide.
+fn with_pictures<'a, T>(
+    options: &'a [(T, impl Into<Icon> + Copy, &'a str)],
+) -> Vec<(&'a T, Option<Icon>, &'a str)> {
+    options.iter().map(|(option, picture, text)| (option, Some((*picture).into()), *text)).collect()
+}
+
+/// How the parts of a [`choice`] look.
+#[derive(Clone, Copy, PartialEq)]
+enum Parts {
+    /// In one line, each as wide as it needs to be.
+    Line,
+    /// The picture above the name, all equally wide.
+    Tabs,
+}
+
+/// The groove of [`segments`] and of tabs, with the chosen part raised.
 fn choice<T: PartialEq + Clone>(
     ui: &mut Ui,
     value: &mut T,
     options: &[(&T, Option<Icon>, &str)],
-    height: f32,
+    parts: Parts,
 ) -> bool {
-    /// The least width of a part with a picture.
-    const TAB: f32 = 84.0;
+    /// Between a picture and the name after it.
+    const GAP: f32 = 6.0;
+    // Above the names: the side of a picture, the room above it, beside a name, and the least width.
+    let (height, text_size, above) = match parts {
+        Parts::Line => (size::CONTROL + 2.0, size::BODY, None),
+        Parts::Tabs => (size::TABS, size::SMALL + 0.5, Some((size::TAB_ICON, 6.0, 20.0, 72.0))),
+    };
     let t = Theme::of(ui.ctx());
     const EDGE: f32 = 3.0;
-    let font = regular(size::BODY);
-    let mut widths: Vec<f32> = options.iter().map(|o| width_of(ui, o.2, font.clone()) + 28.0).collect();
-    if options.iter().any(|o| o.1.is_some()) {
-        let widest = widths.iter().copied().fold(TAB, f32::max);
-        widths.fill(widest);
-    }
+    let font = regular(text_size);
+    let names = options.iter().map(|o| (o.1.is_some(), width_of(ui, o.2, font.clone())));
+    let widths: Vec<f32> = match above {
+        Some((_, _, beside, least)) => {
+            let widest = names.map(|n| n.1 + beside).fold(least, f32::max);
+            vec![widest; options.len()]
+        }
+        None => names.map(|(icon, w)| w + 28.0 + if icon { icon::SIDE + GAP } else { 0.0 }).collect(),
+    };
     let total = widths.iter().sum::<f32>();
     let shrink = ((ui.available_width() - 2.0 * EDGE) / total).min(1.0);
     let (rect, whole) = ui.allocate_exact_size(vec2(total * shrink + 2.0 * EDGE, height), Sense::hover());
@@ -173,16 +196,27 @@ fn choice<T: PartialEq + Clone>(
         let on = chosen == Some(i);
         let calm = t.dim.lerp_to_gamma(t.text, glow(ui, &response, "hover", response.hovered()));
         let ink = calm.lerp_to_gamma(t.accent, glow(ui, &response, "on", on));
-        let room = part.width() - 8.0;
-        let text_width = width_of(ui, text, font.clone()).min(room) + 1.0;
         let mut line = part;
-        if let Some(picture) = picture {
-            let above;
-            (above, line) = part.split_top_bottom_at_y(part.top() + 7.0 + size::TAB_ICON);
-            let above = above.with_min_y(part.top() + 7.0);
-            icon::paint_sized(ui, above, picture, faded(ui, ink), size::TAB_ICON);
-            line.max.y -= 2.0;
+        let mut room = part.width() - 8.0;
+        let wide = width_of(ui, text, font.clone());
+        match (picture, above) {
+            (Some(picture), Some((side, top, ..))) => {
+                let place;
+                (place, line) = part.split_top_bottom_at_y(part.top() + top + side);
+                icon::paint_icon(ui, place.with_min_y(part.top() + top), picture, faded(ui, ink), side);
+                line.max.y -= 2.0;
+            }
+            (Some(picture), None) => {
+                room -= icon::SIDE + GAP;
+                let all = icon::SIDE + GAP + wide.min(room);
+                let left = part.center().x - all / 2.0;
+                let place = Rect::from_x_y_ranges(left..=left + icon::SIDE, part.y_range());
+                icon::paint(ui, place, picture, faded(ui, ink));
+                line = Rect::from_x_y_ranges(place.right() + GAP..=left + all, part.y_range());
+            }
+            (None, _) => {}
         }
+        let text_width = wide.min(room) + 1.0;
         let inner = Rect::from_center_size(line.center(), vec2(text_width, line.height()));
         paint_line(ui, inner, text, font.clone(), faded(ui, ink));
         focus_ring(ui, &response, part, f32::from(size::RADIUS));
@@ -199,18 +233,25 @@ pub fn tabs<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, &st
     changed
 }
 
-/// [`tabs`] with a picture above each name. This is how the pages of an app are
-/// divided; [`segments`] are for a setting.
+/// [`tabs`] with a picture above each name, the normal way to divide a page.
 pub fn icon_tabs<T: PartialEq + Clone>(
     ui: &mut Ui,
     value: &mut T,
     options: &[(T, impl Into<Icon> + Copy, &str)],
 ) -> bool {
-    let options: Vec<_> =
-        options.iter().map(|(option, picture, text)| (option, Some((*picture).into()), *text)).collect();
-    let changed = choice(ui, value, &options, size::TABS);
+    let changed = choice(ui, value, &with_pictures(options), Parts::Tabs);
     ui.add_space(6.0);
     changed
+}
+
+/// Like [`icon_tabs`], but in one line, with the pictures before the names: for
+/// a choice in a card, or where there is little room. Leaves no room below.
+pub fn compact_tabs<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, impl Into<Icon> + Copy, &str)],
+) -> bool {
+    choice(ui, value, &with_pictures(options), Parts::Line)
 }
 
 /// The groove and handle of a slider for a factor. Moves evenly in steps of how

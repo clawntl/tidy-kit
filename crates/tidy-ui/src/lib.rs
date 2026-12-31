@@ -28,10 +28,10 @@ mod page;
 mod quick;
 
 pub use controls::{
-    Button, Choice, amount, button, button_enabled, dropdown, icon_button, icon_tabs, icon_toggle, level,
-    picker, search, segments, slider, switch, tabs, text_field, wide_button,
+    Button, Choice, amount, button, button_enabled, compact_tabs, dropdown, icon_button, icon_tabs,
+    icon_toggle, level, picker, search, segments, slider, switch, tabs, text_field, wide_button,
 };
-pub use icon::{Glyph, Icon};
+pub use icon::{Glyph, Icon, paint_icon};
 pub use list::{Row, group, list, list_row};
 pub use motion::appear;
 pub use page::{
@@ -40,6 +40,7 @@ pub use page::{
     warning,
 };
 pub use quick::{Edit, Ends, More, Pressed, Tile, back, edit_tiles, slider_line, strip, tiles, tool};
+pub use tidy_icons as icons;
 pub use tidy_theme::{self as theme, Theme, size};
 
 pub use egui;

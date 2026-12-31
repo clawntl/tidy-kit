@@ -33,7 +33,7 @@ Each app's own `CLAUDE.md` has this rule as well, because work on an app does no
 
 Keep to these rules; the owner chose them:
 
-- **Sunk** (`Theme::groove`) holds a value or a choice: lists, tabs, fields, tracks. The chosen one is a raised plate in it. Lists are one groove without a box around each line. Tabs that divide a page have an icon above each name (`icon_tabs`); a choice in a setting has only names (`segments`).
+- **Sunk** (`Theme::groove`) holds a value or a choice: lists, tabs, fields, tracks. The chosen one is a raised plate in it. Lists are one groove without a box around each line. Icons are shared: look in `docs/icons-dark.png` before you draw one, add new ones to `tidy-icons` (or `Glyph`) and not to an app, draw them ourselves, never change a name, and draw the pictures in `docs` again. There are two kinds of tabs with icons: normal (`icon_tabs`), above the names, to divide a page, and compact (`compact_tabs`), beside the names in one line, for a choice in a card or where there is little room. Values of a setting, such as Off 1 2 3, need no icons (`segments`). Never two such grooves side by side: it is not clear which one belongs to what. The second one goes into the card it is about, for example as a dropdown.
 - **Raised** (`Theme::control`) is there to press. A button or a field never has the colour of what is behind it.
 - **Blue** is for what is chosen (`accent`) and for the one main action (`primary`). Nothing else, apart from release notes (below).
 - **What floats** (open lists, dialogs, the card of a `stage`) lets the page show through (`see_through`). The window itself is solid.

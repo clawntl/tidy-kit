@@ -3,7 +3,8 @@
 What the author's desktop apps share: their look, for [egui](https://github.com/emilk/egui) 0.38, how they start, keep their settings and update themselves, and how their releases and installers are made.
 
 - **`tidy-theme`**: colours (light and dark), sizes and fonts.
-- **`tidy-ui`**: buttons, switches, segments, tabs (with an icon above each name), sliders, dropdowns, search fields, lists, icons, the parts of a settings page (sidebar, heading, card, row, stage, beside, columns, dialog, footer, status bar), and those of a quick panel (a strip for what it is about, tiles, sliders with a small button at each end).
+- **`tidy-ui`**: buttons, switches, segments, tabs (normal, with an icon above each name, and compact, with the icon beside it), sliders, dropdowns, search fields, lists, icons, the parts of a settings page (sidebar, heading, card, row, stage, beside, columns, dialog, footer, status bar), and those of a quick panel (a strip for what it is about, tiles, sliders with a small button at each end).
+- **`tidy-icons`**: the icons that all apps share, as drawings: files, media, arrows, sketching, solids, views ([all of them](#icons)). No egui, no user interface.
 - **`tidy-update`**: finds, checks and installs new versions from GitHub releases, on Windows, Linux and macOS. No user interface, no egui.
 - **`tidy-update-ui`**: tells the user about a new version, with a dialog, a button in the list of pages and a line in the tray panel, and has the page for it: update button, progress, release notes, stable or preview, and a list of all versions.
 - **`tidy-app`**: starts an app: its window and icon, one window at a time, start with Windows, and `--screenshot page.png` for tests.
@@ -20,6 +21,19 @@ What the author's desktop apps share: their look, for [egui](https://github.com/
 - What is **raised** (`Theme::control`) is there to press.
 - **Blue** marks what is chosen (`Theme::accent`) and the main action (`Theme::primary`).
 - What **floats** lets the page show through: open lists, and the card of a `stage` over a picture. `Theme::see_through` says how much; 0 makes it solid.
+
+## Icons
+
+Every control that takes an icon takes a `Glyph` (simple, for the parts of an app) or a drawing from `tidy-icons` (for what an app does):
+
+```rust
+tidy_ui::icon_button(ui, Glyph::Download, "Update", Button::Primary);
+tidy_ui::icon_button(ui, tidy_ui::icons::named("fillet").unwrap(), "Fillet", Button::Normal);
+```
+
+![All icons with their names](docs/icons-dark.png)
+
+A new icon is added here, not in an app, so that every app has it: a drawing in `crates/tidy-icons/src/drawings.rs`, a glyph in `crates/tidy-ui/src/icon.rs`. Then draw the pictures again: `cargo run -p tidy-tray --example icons -- docs`.
 
 ## Use it
 

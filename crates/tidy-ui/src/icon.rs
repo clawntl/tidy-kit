@@ -3,6 +3,9 @@
 use egui::emath::TSTransform;
 use egui::{Color32, CornerRadius, Pos2, Rect, Shape, Stroke, StrokeKind, TextureId, Ui, pos2, vec2};
 
+use tidy_icons::{Drawing, Shade, outlines, triangles};
+use tidy_theme::Theme;
+
 use crate::faded;
 
 /// Width and height of an icon in a line.
@@ -10,17 +13,36 @@ pub(crate) const SIDE: f32 = 16.0;
 
 /// A picture in front of a name.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Icon {
     /// Drawn by this crate, in the colour of the text.
     Glyph(Glyph),
+    /// One of the shared drawings, with lines in the colour of the text and
+    /// filled in blue.
+    Drawing(&'static Drawing),
     /// A picture of the app's own, which is square.
     Image(TextureId),
 }
 
-/// The icons this crate draws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(missing_docs)]
-pub enum Glyph {
+/// Makes [`Glyph`] and the list of all of them from one list.
+macro_rules! glyphs {
+    ($($(#[$doc:meta])* $name:ident,)*) => {
+        /// The icons this crate draws, for the parts of an app. There are more
+        /// in `tidy_icons`, for what an app does.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[allow(missing_docs)]
+        pub enum Glyph {
+            $($(#[$doc])* $name,)*
+        }
+
+        impl Glyph {
+            /// All of them.
+            pub const ALL: &[Self] = &[$(Self::$name,)*];
+        }
+    };
+}
+
+glyphs! {
     /// Everything: four small squares.
     Grid,
     /// Some program.
@@ -87,6 +109,24 @@ pub enum Glyph {
     Drop,
     /// Looks after something.
     Shield,
+    /// Pressed for a moment.
+    Short,
+    /// Held down.
+    Long,
+    /// Pressed twice.
+    Double,
+    /// Several parts together.
+    Parts,
+    /// A drawing on paper.
+    Sheet,
+    /// An electronic part.
+    Chip,
+}
+
+impl From<&'static Drawing> for Icon {
+    fn from(d: &'static Drawing) -> Self {
+        Self::Drawing(d)
+    }
 }
 
 impl From<Glyph> for Icon {
@@ -131,13 +171,18 @@ impl Pen<'_> {
 
 /// Paints an icon in the middle of `rect`.
 pub(crate) fn paint(ui: &Ui, rect: Rect, icon: Icon, ink: Color32) {
-    paint_sized(ui, rect, icon, ink, SIDE);
+    paint_icon(ui, rect, icon, ink, SIDE);
 }
 
-/// Paints an icon in the middle of `rect`, `side` wide and high.
-pub(crate) fn paint_sized(ui: &Ui, rect: Rect, icon: Icon, ink: Color32, side: f32) {
+/// Paints an icon in the middle of `rect`, `side` wide and high, with lines in
+/// the colour `ink`. For an app's own pictures; the controls take an [`Icon`].
+pub fn paint_icon(ui: &Ui, rect: Rect, icon: Icon, ink: Color32, side: f32) {
     let glyph = match icon {
         Icon::Glyph(g) => g,
+        Icon::Drawing(d) => {
+            let place = Rect::from_center_size(rect.center(), vec2(side, side));
+            return paint_drawing(ui, place, d, ink);
+        }
         Icon::Image(id) => {
             let all = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
             let place = Rect::from_center_size(rect.center(), vec2(side, side));
@@ -370,6 +415,46 @@ pub(crate) fn paint_sized(ui: &Ui, rect: Rect, icon: Icon, ink: Color32, side: f
             lines(&side);
             lines(&side.map(|(x, y)| (16.0 - x, y)));
         }
+        Glyph::Short => {
+            p.circle_filled(at(8.0, 8.0), 2.6, ink);
+        }
+        Glyph::Long => {
+            p.add(Shape::rect_filled(Rect::from_min_max(at(1.5, 5.6), at(14.5, 10.4)), 2.4, ink));
+        }
+        Glyph::Double => {
+            p.circle_filled(at(4.4, 8.0), 2.6, ink);
+            p.circle_filled(at(11.6, 8.0), 2.6, ink);
+        }
+        Glyph::Parts => {
+            for (x, y) in [(8.0, 1.2), (4.4, 7.4), (11.6, 7.4)] {
+                let q = |dx: f32, dy: f32| (x + dx, y + dy);
+                lines(&[
+                    q(0.0, 0.0),
+                    q(3.3, 1.8),
+                    q(3.3, 5.2),
+                    q(0.0, 7.0),
+                    q(-3.3, 5.2),
+                    q(-3.3, 1.8),
+                    q(0.0, 0.0),
+                ]);
+                lines(&[q(-3.3, 1.8), q(0.0, 3.5), q(3.3, 1.8)]);
+                lines(&[q(0.0, 3.5), q(0.0, 7.0)]);
+            }
+        }
+        Glyph::Sheet => {
+            frame(1.5, 2.5, 14.5, 13.5, 1);
+            lines(&[(8.5, 13.5), (8.5, 10.0), (14.5, 10.0)]);
+            lines(&[(4.0, 5.5), (9.5, 5.5)]);
+        }
+        Glyph::Chip => {
+            frame(4.0, 4.0, 12.0, 12.0, 1);
+            for a in [6.4, 9.6] {
+                lines(&[(a, 1.4), (a, 4.0)]);
+                lines(&[(a, 12.0), (a, 14.6)]);
+                lines(&[(1.4, a), (4.0, a)]);
+                lines(&[(12.0, a), (14.6, a)]);
+            }
+        }
         Glyph::Lamp => {
             let around = (0..=24).map(|i| {
                 let turn = (125.0 + 290.0 * i as f32 / 24.0).to_radians();
@@ -397,6 +482,51 @@ pub(crate) fn paint_sized(ui: &Ui, rect: Rect, icon: Icon, ink: Color32, side: f
             lines(&[(2.0, 8.0), (13.6, 8.0)]);
             lines(&[(9.4, 3.6), (13.8, 8.0), (9.4, 12.4)]);
             p.circle_filled(at(2.6, 8.0), 1.6, ink);
+        }
+    }
+}
+
+/// Paints a shared drawing into the square `place`.
+fn paint_drawing(ui: &Ui, place: Rect, drawing: &Drawing, ink: Color32) {
+    /// The units of a drawing.
+    const UNITS: f32 = 24.0;
+    let t = Theme::of(ui.ctx());
+    let scale = place.width() / UNITS;
+    let points =
+        |of: &[[f32; 2]]| -> Vec<Pos2> { of.iter().map(|p| place.min + vec2(p[0], p[1]) * scale).collect() };
+    for (path, shade) in drawing.filled() {
+        let strong = match shade {
+            Shade::Pale => 0.4,
+            Shade::Light => 0.6,
+            Shade::Middle => 0.8,
+            Shade::Dark => 1.0,
+        };
+        let fill = faded(ui, t.accent).gamma_multiply(strong * f32::from(ink.a()) / 255.0);
+        for shape in outlines(path) {
+            let points = points(&shape.points);
+            let mut mesh = egui::Mesh::default();
+            for p in &points {
+                mesh.colored_vertex(*p, fill);
+            }
+            for [a, b, c] in triangles(&shape.points) {
+                mesh.add_triangle(a, b, c);
+            }
+            ui.painter().add(mesh);
+            // Triangles have rough edges.
+            ui.painter().add(Shape::closed_line(points, Stroke::new(0.8, fill)));
+        }
+    }
+    let line = Stroke::new((1.5 * scale).max(1.1), ink);
+    for shape in outlines(drawing.lines) {
+        let points = points(&shape.points);
+        let long: f32 = points.windows(2).map(|p| p[0].distance(p[1])).sum();
+        if long < line.width / 2.0 {
+            // So short that it is meant as a dot.
+            ui.painter().circle_filled(points[0], line.width * 0.75, ink);
+        } else if shape.closed {
+            ui.painter().add(Shape::closed_line(points, line));
+        } else {
+            ui.painter().add(Shape::line(points, line));
         }
     }
 }

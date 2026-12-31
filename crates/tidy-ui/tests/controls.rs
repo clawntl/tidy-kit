@@ -41,17 +41,27 @@ fn a_switch_and_a_choice() {
 
 #[test]
 fn tabs_with_pictures() {
-    let mut w = window('a', |ui, s| {
+    let (normal, compact) = (work_tabs(false), work_tabs(true));
+    assert!(compact < normal, "{compact} is not lower than {normal}");
+}
+
+/// Chooses with the pointer and the keyboard. Gives the height of a tab.
+fn work_tabs(compact: bool) -> f32 {
+    let mut w = window('a', move |ui, s| {
         let tabs = [
             ('a', Glyph::Picture, "Picture"),
             ('b', Glyph::Drop, "Colour"),
             ('c', Glyph::Gear, "A longer one"),
         ];
-        tidy_ui::icon_tabs(ui, s, &tabs);
+        match compact {
+            true => tidy_ui::compact_tabs(ui, s, &tabs),
+            false => tidy_ui::icon_tabs(ui, s, &tabs),
+        };
     });
     w.run();
     let widths = ["Picture", "Colour", "A longer one"].map(|name| w.get_by_label(name).rect().width());
-    assert!(widths.iter().all(|x| (x - widths[0]).abs() < 0.01), "{widths:?}");
+    let same = widths.iter().all(|x| (x - widths[0]).abs() < 0.01);
+    assert_eq!(same, !compact, "{widths:?}");
     w.get_by_label("Colour").click();
     w.run();
     assert_eq!(*w.state(), 'b');
@@ -61,6 +71,7 @@ fn tabs_with_pictures() {
     w.key_press(egui::Key::Enter);
     w.run();
     assert_eq!(*w.state(), 'c');
+    w.get_by_label("Colour").rect().height()
 }
 
 #[test]
