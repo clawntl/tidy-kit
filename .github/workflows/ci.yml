@@ -47,9 +47,32 @@ jobs:
           target/release/tidy-pack pack x86_64-pc-windows-msvc sample/target/release dist-system target/release/tidy-setup.exe --app sample/system
           if ($LASTEXITCODE) { exit 1 }
           ./sample/system/test-setup.ps1 (Get-Item dist-system/*-setup.exe).FullName
+      # The same app with another name takes its place.
+      - run: |
+          Copy-Item sample/target/release/tidy-sample.exe sample/target/release/tidy-renamed.exe
+          target/release/tidy-pack pack x86_64-pc-windows-msvc sample/target/release dist-renamed target/release/tidy-setup.exe --app sample/renamed
+          if ($LASTEXITCODE) { exit 1 }
+          ./sample/renamed/test-setup.ps1 (Get-Item dist/*-setup.exe).FullName (Get-Item dist-renamed/*-setup.exe).FullName
+
+  # Its Linux packages, for the two jobs below.
+  sample-renamed:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo build --release --locked --manifest-path sample/Cargo.toml
+          cp sample/target/release/tidy-sample sample/target/release/tidy-renamed
+          cargo run --release --locked -p tidy-pack -- pack x86_64-unknown-linux-gnu sample/target/release renamed --app sample/renamed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renamed-linux
+          path: renamed/*
+          if-no-files-found: error
 
   sample-debian:
-    needs: sample
+    needs: [sample, sample-renamed]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -61,6 +84,10 @@ jobs:
         with:
           name: release-x86_64-unknown-linux-gnu
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: renamed-linux
+          path: renamed
       - run: |
           apt-get update
           apt-get install -y ./dist/*.deb
@@ -68,11 +95,18 @@ jobs:
           dpkg -L tidy-sample
           test -f /usr/lib/udev/rules.d/60-tidy-sample.rules
           test -f /usr/share/doc/tidy-sample/extra/note.txt
-          apt-get remove -y tidy-sample
-          test ! -e /usr/bin/tidy-sample
+          # As the updater of the version with the old name calls it.
+          apt-get install -y --allow-downgrades ./renamed/*.deb
+          test "$(tidy-renamed)" = 1.0.0
+          # The old command still works, for that updater to start the new version.
+          test "$(tidy-sample)" = 1.0.0
+          ! dpkg -s tidy-sample 2>/dev/null | grep -q '^Status: .* installed$'
+          test ! -e /usr/share/applications/tidy-sample.desktop
+          apt-get remove -y tidy-renamed
+          test ! -e /usr/bin/tidy-renamed && test ! -e /usr/bin/tidy-sample
 
   sample-arch:
-    needs: sample
+    needs: [sample, sample-renamed]
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
@@ -80,14 +114,28 @@ jobs:
         with:
           name: release-x86_64-unknown-linux-gnu
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: renamed-linux
+          path: renamed
       - run: |
           pacman -Syu --noconfirm
           pacman -U --noconfirm dist/*.pkg.tar.zst
           test "$(tidy-sample)" = 1.0.0
           pacman -Ql tidy-sample
           pacman -Qk tidy-sample
-          pacman -R --noconfirm tidy-sample
-          test ! -e /usr/bin/tidy-sample
+          # pacman asks before it removes the package with the old name, and
+          # --noconfirm means no: the updater of that version cannot do it, and
+          # nothing is changed.
+          ! pacman -U --noconfirm renamed/*.pkg.tar.zst
+          test "$(tidy-sample)" = 1.0.0
+          yes | pacman -U renamed/*.pkg.tar.zst
+          test "$(tidy-renamed)" = 1.0.0
+          test "$(tidy-sample)" = 1.0.0
+          ! pacman -Qq | grep -qx tidy-sample
+          test ! -e /usr/share/applications/tidy-sample.desktop
+          pacman -R --noconfirm tidy-renamed
+          test ! -e /usr/bin/tidy-renamed && test ! -e /usr/bin/tidy-sample
 
   # The updater does something else on each system.
   updater:

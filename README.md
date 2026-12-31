@@ -65,16 +65,16 @@ tidy-store = { git = "https://github.com/clawntl/tidy-kit" }
 ```rust
 let mut args: Vec<String> = std::env::args().skip(1).collect();
 let shot = Shot::from_args(&mut args); // --screenshot <file.png> [--click <x>,<y>]... [--after <seconds>]
-Start::new("CAN Bench", "can-bench")
+Start::new("TidyCAN", "tidycan")
     .size([1280.0, 800.0], [900.0, 560.0])
-    .running("CanBench.Running") // the installer waits for it
+    .running("TidyCAN.Running") // the installer waits for it
     .one_window()                // Windows only
     .shot(shot)
     .run(|cc| Box::new(MyApp::new(cc)))
 ```
 
 ```rust
-let path = Folders::new("CanBench").settings().map(|f| f.join("settings.json"));
+let path = Folders::new("TidyCAN").settings().map(|f| f.join("settings.json"));
 let mut store = Store::<Settings>::open(path); // `value` is the default if there is no file
 store.value.dark = true;
 store.save_changes();                          // once per frame: writes only what changed
@@ -143,7 +143,7 @@ An app with a window starts without it with `Start::hidden`, and puts it away an
 | `app-1.2.3-1-x86_64.pkg.tar.zst` | Arch Linux, CachyOS |
 | `app_1.2.3_amd64.deb` | Debian, Ubuntu |
 | `app-1.2.3-linux-x64.tar.gz` | other Linux |
-| `app-1.2.3-macos-arm64.zip`, `-macos-x64.zip` | macOS |
+| `app-1.2.3-macos-arm64.zip`, `-macos-x64.zip` | macOS, only with `macos: true` in the workflow |
 
 By hand, for the system you are on: `cargo run --release -p tidy-pack -- pack <target> <folder with the program> dist [tidy-setup.exe] --app <the app's folder>`.
 
@@ -180,9 +180,31 @@ Some apps are more than a program in a folder. In `[windows]` of `tidy.toml`, ex
 
 The uninstaller takes all of that out again. A library that is in use is replaced at once, and the old one is deleted when Windows starts the next time.
 
-An app that had an Inno Setup installer can change over: put its `AppId` into `tidy.toml` as `inno`. The new installer then updates that installation in its folder and takes the old entry out of Windows' list. The app's older versions call it with Inno Setup's options, which it does not know: users of those have to start the new installer once themselves.
+An app that had an Inno Setup installer can change over: put its `AppId` into `tidy.toml` as `inno`. The new installer then updates that installation in its folder and takes the old entry out of Windows' list. It knows the options that the app's older versions call it with (`/VERYSILENT` and so on), so those can update themselves.
 
 Not signed: Windows warns before it runs a downloaded installer, until the author has a certificate.
+
+### Rename an app
+
+Put its old name into `tidy.toml`, and leave `id` in `[windows]` as it is:
+
+```toml
+name = "TidyCAN"
+program = "tidycan"
+
+[formerly]
+name = "CAN Bench"
+program = "can-bench"
+```
+
+Then versions with the old name can update to the new one:
+
+- **Windows installer**: takes over the installation in its folder, and the shortcuts and the entry in Windows' list get the new name. Name both in `running`, and both settings folders in `folders`.
+- **Debian, Ubuntu**: the package replaces the old one. The old command still works.
+- **Arch, CachyOS**: the same, but pacman asks first, and the updater of the old version cannot answer. It says that the package was not installed; users run `sudo pacman -U <file>` once. Say so in the release notes.
+- **Archives**: have the program under its old name too, in `for-older-versions`, because the old updater looks for that. It keeps its file name.
+
+In the app, `Folders::new("TidyCAN").formerly("CanBench")` moves the settings, and `startup::renamed` the entry that starts it with Windows. Rename the repository on GitHub as well, which sends the old address on to the new one; never make a new repository with the old name.
 
 ## Update your apps
 
@@ -191,8 +213,8 @@ tidy-update-ui = { git = "https://github.com/clawntl/tidy-kit" } # or tidy-updat
 ```
 
 ```rust
-let app = App::new("clawntl/can-bench", "can-bench", env!("CARGO_PKG_VERSION"));
-let mut updates = Updates::new("CAN Bench", app); // when the app starts
+let app = App::new("clawntl/TidyCAN", "tidycan", env!("CARGO_PKG_VERSION"));
+let mut updates = Updates::new("TidyCAN", app); // when the app starts
 updates.poll(ctx, &options);                      // once per frame
 updates.reminder(ui, &options);                   // in the list of pages: "Update to 1.3.0"
 let asked = updates.page(ui, &mut options);       // in its page
@@ -206,7 +228,7 @@ In the panel of an icon next to the clock, `tidy_update_ui::notice(ui, version)`
 ```rust
 let wanted = Wanted { automatic: true, preview: false };
 let watch = Watch::start(app, wanted, move |release| { /* note its `name()` for the panel */ });
-tray.notify("CAN Bench 1.3.0 is available", "Click here to update."); // once for each version
+tray.notify("TidyCAN 1.3.0 is available", "Click here to update."); // once for each version
 ```
 
 If `page` or `prompt` returns `Asked::Restart`, close the window and call `updates.restart()` after `eframe::run_native`; if it returns `Asked::Close`, only close it.
@@ -229,7 +251,7 @@ How an update is installed depends on how the app was installed, which is found 
 What releases need:
 
 - A tag that is a version: `v1.2.0`. For a preview, mark the release as a pre-release on GitHub, or use a tag like `v1.3.0-beta.1` or `v1.3.0-nightly.20261222`. Releases with other tags are never offered, but can be chosen from the list.
-- File names that say the system and the processor, such as `can-bench-0.3.9-windows-x64.zip`. The words of Rust's target names work as well.
+- File names that say the system and the processor, such as `tidycan-0.3.9-windows-x64.zip`. The words of Rust's target names work as well.
 - A public repository. GitHub's checksum of each file is compared; a `SHA256SUMS` file is used for files that have none.
 
 ## Restyle your apps

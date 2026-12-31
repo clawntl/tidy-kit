@@ -22,7 +22,7 @@ impl eframe::App for Example {
 
 fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
-    let repo = args.next().unwrap_or("clawntl/can-bench".into());
+    let repo = args.next().unwrap_or("clawntl/TidyCAN".into());
     let version = args.next().unwrap_or("0.3.0".into());
     let app = App::new(&repo, "no-such-program", &version);
     let options = eframe::NativeOptions::default();

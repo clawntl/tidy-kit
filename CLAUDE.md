@@ -17,7 +17,7 @@ The kit behind the author's desktop apps: how they look, start, keep their setti
 
 `sample` is the smallest app with a `tidy.toml`, for testing releases. It is not in the workspace, as no app is. A crate for USB and HID devices (listing, plugging in, permissions on Linux) is planned as `tidy-usb`.
 
-Apps that use it: RustMouse (`bins/ui`; `bins/rmservice` for `tidy-store` and the tray panel) and OpenPeriph (window and tray panel). CAN Bench and Open Logic are to follow; they need egui 0.38 for the UI crates, but not for `tidy-update`.
+Apps that use it: Tidy3DMouse (`bins/ui`; `bins/rmservice` for `tidy-store` and the tray panel), TidyPeripherals (window and tray panel), TidyCAN and TidyLogic. They were called RustMouse, OpenPeriph, CAN Bench and Open Logic before (`formerly` in their `tidy.toml`); they need egui 0.38 for the UI crates, but not for `tidy-update`.
 
 ## Mockups first
 
@@ -50,7 +50,7 @@ Keep to these rules; the owner chose them:
 ## Rules for the code
 
 - Colours, fonts and sizes are only in `tidy-theme`. A control takes them from `Theme::of(ctx)`, and works in both themes. Text keeps a contrast of 4.5:1 (tests in `tidy-theme` check it).
-- Apps restyle by updating the kit alone. So do not break the functions they call: add a new function or a field with a default (`..Row::default()`) instead of changing one. If it has to break, change RustMouse in the same go.
+- Apps restyle by updating the kit alone. So do not break the functions they call: add a new function or a field with a default (`..Row::default()`) instead of changing one. If it has to break, change Tidy3DMouse in the same go.
 - Every control has a name for screen readers (`widget_info`), works with the keyboard, and shows the focus ring. Tests find controls by that name.
 - `unsafe` is forbidden, except in the one Windows module of `tidy-app`, `tidy-tray` and `tidy-setup` (`windows.rs`) and `tidy-pack` (`resources.rs`). They offer safe functions, and every block says why it is sound. Everything public has a doc comment.
 - No icon fonts: icons are `Glyph`s drawn in `icon.rs`, 16 × 16, in the colour of the text.
@@ -64,7 +64,7 @@ Keep to these rules; the owner chose them:
 - An update is announced once for each version: with a dialog when the window learns of it, and at most one silent notification of Windows from the icon next to the clock (`Tray::notify`). After "Later", only the button in the list of pages and the line in the tray panel stay.
 - File names of releases are recognised by their words (system, processor, extension), see `asset` in `install.rs`. When an app names its files in a new way, add them to the lists in `tests.rs` first.
 - Tests use a server of their own on 127.0.0.1: never a real release, and never an installer.
-- Linux and macOS code runs only in CI, unless you are on such a computer. Look at the CI result before you tell anyone it works. Package installation (`pkexec`) and real installers are not covered by tests at all.
+- Linux code runs only in CI, unless you are on such a computer. No app is released for macOS, and `macos.yml` runs only by hand, because GitHub's Macs are often not to be had. Look at the CI result before you tell anyone it works. Package installation (`pkexec`) and real installers are not covered by tests at all.
 
 ## The installer and the releases
 

@@ -20,7 +20,7 @@
 //!     // `updates.restart()` if it is `Asked::Restart`.
 //! }
 //! # }
-//! # let updates = Updates::new("CAN Bench", App::new("clawntl/can-bench", "can-bench", "0.3.9"));
+//! # let updates = Updates::new("TidyCAN", App::new("clawntl/TidyCAN", "tidycan", "0.3.9"));
 //! ```
 
 mod notes;

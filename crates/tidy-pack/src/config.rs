@@ -10,10 +10,10 @@ use crate::{Error, Result};
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// For people: `CAN Bench`.
+    /// For people: `TidyCAN`.
     pub name: String,
     /// The program's file name without `.exe`, also the name of its packages:
-    /// `can-bench`.
+    /// `tidycan`.
     pub program: String,
     /// One line about it.
     pub description: String,
@@ -32,6 +32,9 @@ pub struct Config {
     /// The text of the licence.
     #[serde(default)]
     pub license_file: Option<PathBuf>,
+    /// What the app was called before, if it was renamed.
+    #[serde(default)]
+    pub formerly: Option<Formerly>,
     /// For Windows.
     pub windows: Option<Windows>,
     /// For Linux.
@@ -41,6 +44,19 @@ pub struct Config {
     /// Where the file is.
     #[serde(skip)]
     pub folder: PathBuf,
+}
+
+/// An app's name before it was renamed. Versions with that name update to the
+/// new one: the installer takes their installation over, the Linux packages
+/// replace theirs, and the archives have the program under its old name as
+/// well, because that is the one their updater looks for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Formerly {
+    /// For people: `CAN Bench`. Its shortcuts have it.
+    pub name: String,
+    /// The program's file name without `.exe`: `can-bench`.
+    pub program: String,
 }
 
 /// For the installer.
@@ -147,7 +163,7 @@ pub struct Linux {
     /// To find it by.
     #[serde(default)]
     pub keywords: Vec<String>,
-    /// udev rules that let users open the app's devices: `60-can-bench.rules`.
+    /// udev rules that let users open the app's devices: `60-tidycan.rules`.
     #[serde(default)]
     pub rules: Option<PathBuf>,
     /// Arch packages it needs besides those of every egui app.
@@ -162,7 +178,7 @@ pub struct Linux {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Macos {
-    /// The bundle identifier: `io.github.can-bench`. Never change it.
+    /// The bundle identifier: `io.github.tidycan`. Never change it.
     pub bundle: String,
     /// An `.icns` file.
     pub icon: PathBuf,
@@ -242,6 +258,11 @@ impl Config {
         };
         if bad(&config.name) || config.windows.as_ref().is_some_and(|w| w.id.is_empty() || bad(&w.id)) {
             return Err(Error::file(&file, "name and id cannot have any of \\ / : * ? < > |"));
+        }
+        if let Some(f) = &config.formerly
+            && (!plain(&f.program) || f.program == config.program || f.name.is_empty() || bad(&f.name))
+        {
+            return Err(Error::file(&file, "formerly: the app's other name and program"));
         }
         if let Some(w) = &config.windows {
             if let Some(name) = w.folders.iter().find(|f| !own_folder(f)) {

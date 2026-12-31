@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::Value;
+use crate::config::{Formerly, Value};
 use crate::{Config, Error, Result};
 
 /// The resource with [`App`] as JSON.
@@ -43,12 +43,19 @@ pub struct App {
     pub cleanup: Vec<String>,
     /// The text of the licence.
     pub license: Option<String>,
+    #[serde(default)]
+    pub formerly: Option<Formerly>,
 }
 
 impl App {
     /// The program's file name.
     pub fn exe(&self) -> String {
         format!("{}.exe", self.program)
+    }
+
+    /// The one it had before the app was renamed.
+    pub fn former_exe(&self) -> Option<String> {
+        self.formerly.as_ref().map(|f| format!("{}.exe", f.program))
     }
 }
 
@@ -106,6 +113,7 @@ pub(crate) fn make(
         quit: windows.quit.clone(),
         cleanup: windows.cleanup.clone(),
         license,
+        formerly: config.formerly.clone(),
     };
     let icon = config.path(&windows.icon);
     let icon = std::fs::read(&icon).map_err(|e| Error::file(&icon, e))?;

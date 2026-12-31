@@ -71,7 +71,7 @@ impl Places {
     }
 
     pub fn has_desktop_link(&self, app: &App) -> bool {
-        link(&self.desktop, app).exists()
+        links(&self.desktop, app).iter().any(|l| l.exists())
     }
 
     /// The app's files for Windows' own folders: which, and where to.
@@ -90,6 +90,25 @@ impl Places {
 
 fn link(folder: &Path, app: &App) -> PathBuf {
     folder.join(format!("{}.lnk", app.name))
+}
+
+/// The one with the app's name, and the one with the name it had before.
+fn links(folder: &Path, app: &App) -> Vec<PathBuf> {
+    let former = app.formerly.iter().map(|f| folder.join(format!("{}.lnk", f.name)));
+    [link(folder, app)].into_iter().chain(former).collect()
+}
+
+/// Takes out what only a version with the app's old name has.
+fn forget_former_name(app: &App, folder: &Path, places: &Places) {
+    // Inno Setup's installations have no list with it.
+    if let Some(program) = app.former_exe() {
+        let _ = fs::remove_file(folder.join(program));
+    }
+    for place in [&places.start_menu, &places.desktop] {
+        for old in links(place, app).into_iter().skip(1) {
+            let _ = fs::remove_file(old);
+        }
+    }
 }
 
 /// An installation that is there.
@@ -115,7 +134,8 @@ pub fn find(app: &App, all_users: bool) -> Option<Found> {
     keys(app).find_map(|key| {
         let key = Registry { all_users }.main().open(key).ok()?;
         let folder = PathBuf::from(key.get_string("InstallLocation").ok()?.trim_end_matches('\\'));
-        let there = folder.is_absolute() && folder.join(app.exe()).exists();
+        let there = folder.is_absolute()
+            && [Some(app.exe()), app.former_exe()].into_iter().flatten().any(|p| folder.join(p).exists());
         there.then(|| Found {
             all_users,
             folder,
@@ -328,6 +348,7 @@ pub fn install(
     } else {
         let _ = fs::remove_file(desktop);
     }
+    forget_former_name(app, folder, places);
     if let Some(registry) = places.registry {
         let failed = |e: ::windows::core::Error| format!("The registry cannot be changed: {}", e.message());
         enter(app, registry.main(), folder).map_err(failed)?;
@@ -509,7 +530,9 @@ pub fn remove(app: &App, plan: &Plan, places: &Places) -> Result<()> {
     }
     remove_settings(app, places)?;
     for place in [&places.start_menu, &places.start_menu.join("Startup"), &places.desktop] {
-        let _ = fs::remove_file(link(place, app));
+        for link in links(place, app) {
+            let _ = fs::remove_file(link);
+        }
     }
     if let Some(registry) = places.registry {
         // Also if this version of the app does not put itself there.
@@ -656,6 +679,32 @@ mod tests {
         assert!(!data.join("Vendor").exists() && data.join("other.txt").exists());
         assert_eq!(left(&data.join("Temp")), 1);
         assert!(remove(&t.app, &t.plan, &t.places).is_err(), "nothing known to be installed");
+    }
+
+    #[test]
+    fn a_renamed_app_takes_the_old_one_over() {
+        let t = Test::new("renamed");
+        t.install(&[("some-app.exe", "one"), ("a.txt", "a")]).unwrap();
+        fs::write(t.plan.folder.join("mine.txt"), "mine").unwrap();
+        let new = App {
+            name: "New App".into(),
+            program: "new-app".into(),
+            formerly: Some(tidy_pack::Formerly { name: "Some App".into(), program: "some-app".into() }),
+            ..t.app.clone()
+        };
+        assert!(t.places.has_desktop_link(&new), "the old one counts");
+        t.install_as(&new, &[("new-app.exe", "two"), ("a.txt", "a")]).unwrap();
+        let setup = ("uninstall.exe", "setup");
+        assert_eq!(t.there(), texts(&[("a.txt", "a"), ("mine.txt", "mine"), ("new-app.exe", "two"), setup]));
+        for place in ["menu", "desktop"] {
+            assert!(t.root.join(place).join("New App.lnk").exists());
+            assert!(!t.root.join(place).join("Some App.lnk").exists());
+        }
+        // Without a list, as Inno Setup leaves it.
+        fs::remove_file(t.plan.folder.join(RECORD)).unwrap();
+        fs::write(t.plan.folder.join("some-app.exe"), "one").unwrap();
+        t.install_as(&new, &[("new-app.exe", "three")]).unwrap();
+        assert!(!t.plan.folder.join("some-app.exe").exists());
     }
 
     #[test]

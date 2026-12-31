@@ -1,0 +1,24 @@
+# The sample after it got another name, to test that it takes the place of the
+# one with the old name. For CI.
+name = "Tidy Renamed"
+program = "tidy-renamed"
+description = "The smallest app that tidy-kit can install, renamed"
+publisher = "clawntl"
+homepage = "https://github.com/clawntl/tidy-kit"
+license = "GPL-3.0-only"
+manifest = "../Cargo.toml"
+
+[formerly]
+name = "Tidy Sample"
+program = "tidy-sample"
+
+[windows]
+# As before: this is how the installer finds the app.
+id = "TidySample"
+icon = "../packaging/sample.ico"
+running = ["TidyRenamed.Running", "TidySample.Running"]
+folders = ["TidyRenamed", "TidySample"]
+inno = "{3B5A0C52-4C0B-4B6E-9A55-6E0B7C1D2F10}"
+
+[linux]
+icon = "../packaging/sample.svg"

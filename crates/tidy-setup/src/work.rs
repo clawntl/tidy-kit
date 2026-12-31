@@ -80,6 +80,13 @@ impl Options {
                 ("--no-desktop", None) => o.desktop = Some(false),
                 ("--replace", None) => o.conflicts = Conflicts::Remove { settings: false },
                 ("--replace-settings", None) => o.conflicts = Conflicts::Remove { settings: true },
+                // Inno Setup's: the updater of a version that was installed
+                // with that calls its successor this way too.
+                ("/VERYSILENT" | "/SILENT", None) => o.silent = true,
+                ("/SUPPRESSMSGBOXES" | "/NORESTART", None) => {}
+                ("/CURRENTUSER", None) => o.all_users = Some(false),
+                ("/ALLUSERS", None) => o.all_users = Some(true),
+                ("/LOG", Some(f)) => o.log = Some(f.into()),
                 ("--parent", Some(id)) if id.parse::<u32>().is_ok() => o.parent = id.parse().ok(),
                 _ => return Err(format!("This is not an option of the installer: {arg}")),
             }
@@ -259,7 +266,7 @@ pub fn main() -> ExitCode {
         windows::message_error("Setup", "There is no app in this installer. tidy-pack puts one into it.");
         return ExitCode::from(1);
     };
-    let silent = args.iter().any(|a| a == "--silent");
+    let silent = args.iter().any(|a| ["--silent", "/VERYSILENT", "/SILENT"].contains(&a.as_str()));
     let options = match Options::parse(args.into_iter()) {
         Ok(options) => options,
         Err(e) => {
@@ -354,9 +361,13 @@ mod tests {
         assert_eq!(o, Options { silent: true, all_users: Some(false), log, ..Options::default() });
         assert_eq!(parse(r"--folder=C:\x=y").unwrap().folder, Some(r"C:\x=y".into()));
         assert_eq!(parse("--everyone --no-desktop --parent=12").unwrap().parent, Some(12));
+        // As the updaters of versions with an Inno Setup installer call it.
+        let o = parse(r"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /LOG=C:\a.log").unwrap();
+        assert_eq!(o, parse(r"--silent --me --log=C:\a.log").unwrap());
+        assert_eq!(parse("/ALLUSERS").unwrap().all_users, Some(true));
         let all = Conflicts::Remove { settings: true };
         assert_eq!(parse("--silent --replace-settings").unwrap().conflicts, all);
-        for bad in ["--folder=here", "--folder", "--silent=1", "--parent=x", "/VERYSILENT", "x"] {
+        for bad in ["--folder=here", "--folder", "--silent=1", "--parent=x", "/DIR=here", "x"] {
             assert!(parse(bad).unwrap_err().ends_with(bad), "{bad}");
         }
     }

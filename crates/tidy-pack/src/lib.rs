@@ -21,7 +21,7 @@ pub mod setup;
 use std::fmt::Display;
 use std::path::Path;
 
-pub use config::{Config, Linux, Macos, Value, Windows};
+pub use config::{Config, Formerly, Linux, Macos, Value, Windows};
 pub use package::pack;
 pub use release::{bump, finish};
 #[cfg(windows)]
