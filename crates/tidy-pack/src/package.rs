@@ -37,6 +37,11 @@ const DEBIAN: [&str; 10] = [
     "libxi6",
 ];
 
+/// The folder in the archives with the program under its old name, for the
+/// updater of versions from before the app was renamed. That replaces the file
+/// it runs from, whatever that is called.
+const FORMER: &str = "for-older-versions";
+
 /// A processor by the names that packages give it.
 struct Machine {
     short: &'static str,
@@ -79,7 +84,10 @@ pub fn pack(
         files.extend(extra);
         let name = format!("{start}-windows-{}.zip", m.short);
         let folder = name.trim_end_matches(".zip");
-        let inside: Vec<_> = files.iter().map(|(n, f)| (format!("{folder}/{n}"), f.clone())).collect();
+        let mut inside: Vec<_> = files.iter().map(|(n, f)| (format!("{folder}/{n}"), f.clone())).collect();
+        if let Some(former) = &config.formerly {
+            inside.push((format!("{folder}/{FORMER}/{}.exe", former.program), files[0].1.clone()));
+        }
         write(&out.join(&name), &setup::zip(&inside)?)?;
         names.push(name);
         if let Some(stub) = stub {
@@ -105,6 +113,9 @@ pub fn pack(
         }
         if let Some(rules) = &linux.rules {
             tar.file(&format!("{folder}/{}", file_name(rules)?), 0o644, &read(&config.path(rules))?)?;
+        }
+        if let Some(former) = &config.formerly {
+            tar.file(&format!("{folder}/{FORMER}/{}", former.program), 0o755, &read(&program)?)?;
         }
         write(&out.join(&name), &gzip(&tar.finish()?)?)?;
         names.push(name);
@@ -240,6 +251,27 @@ impl Tar {
         self.entry(name, tar::EntryType::Regular, mode, data)
     }
 
+    fn link(&mut self, name: &str, to: &str) -> Result<()> {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_mode(0o777);
+        header.set_size(0);
+        header.set_mtime(now());
+        header.set_uid(0);
+        header.set_gid(0);
+        let names = header.set_username("root").and_then(|()| header.set_groupname("root"));
+        names.and_then(|()| self.tar.append_link(&mut header, name, to)).map_err(|e| Error(e.to_string()))
+    }
+
+    /// The app's old command goes on working, also for the updater of the
+    /// version that has it: it starts the new one by that name.
+    fn former_command(&mut self, config: &Config) -> Result<()> {
+        match &config.formerly {
+            Some(former) => self.link(&format!("usr/bin/{}", former.program), &config.program),
+            None => Ok(()),
+        }
+    }
+
     /// With the folders above it, which package managers want to be told.
     fn installed(&mut self, files: &[Installed]) -> Result<()> {
         for (name, mode, data) in files {
@@ -293,9 +325,15 @@ fn pacman(config: &Config, linux: &Linux, version: &str, arch: &str, files: &[In
     for name in ARCH.into_iter().chain(linux.arch_depends.iter().map(String::as_str)) {
         let _ = writeln!(info, "depend = {name}");
     }
+    if let Some(former) = &config.formerly {
+        for key in ["conflict", "replaces", "provides"] {
+            let _ = writeln!(info, "{key} = {}", former.program);
+        }
+    }
     let mut tar = Tar::new();
     tar.file(".PKGINFO", 0o644, info.as_bytes())?;
     tar.installed(files)?;
+    tar.former_command(config)?;
     let level = ruzstd::encoding::CompressionLevel::Fastest;
     Ok(ruzstd::encoding::compress_to_vec(tar.finish()?.as_slice(), level))
 }
@@ -312,9 +350,12 @@ fn deb(config: &Config, linux: &Linux, version: &str, arch: &str, files: &[Insta
         .map(|(n, m, d)| (if *n == licenses { copyright.clone() } else { n.clone() }, *m, d.clone()))
         .collect();
     let depends: Vec<&str> = DEBIAN.into_iter().chain(linux.deb_depends.iter().map(String::as_str)).collect();
+    let former = config.formerly.as_ref().map_or(String::new(), |f| {
+        ["Conflicts", "Replaces", "Provides"].map(|key| format!("{key}: {}\n", f.program)).concat()
+    });
     let control = format!(
         "Package: {}\nVersion: {version}\nArchitecture: {arch}\nMaintainer: {}\nInstalled-Size: {}\n\
-         Depends: {}\nSection: utils\nPriority: optional\nHomepage: {}\nDescription: {}\n",
+         Depends: {}\n{former}Section: utils\nPriority: optional\nHomepage: {}\nDescription: {}\n",
         config.program,
         maintainer(config, linux),
         size(&files).div_ceil(1024),
@@ -333,6 +374,7 @@ fn deb(config: &Config, linux: &Linux, version: &str, arch: &str, files: &[Insta
     let control = gzip(&tar.finish()?)?;
     let mut tar = Tar::new();
     tar.installed(&files)?;
+    tar.former_command(config)?;
     let data = gzip(&tar.finish()?)?;
 
     let mut out = b"!<arch>\n".to_vec();
@@ -541,6 +583,41 @@ deb_depends = ["libudev1"]
     }
 
     #[test]
+    fn a_renamed_app() {
+        let (folder, _) = app("renamed");
+        let toml = format!("{TOML}[formerly]\nname = \"Old App\"\nprogram = \"old-app\"\n");
+        fs::write(folder.0.join("tidy.toml"), toml).unwrap();
+        let config = Config::read(&folder.0).unwrap();
+        let out = folder.0.join("dist");
+        let names = pack(&config, "x86_64-unknown-linux-gnu", &folder.0, &out, None).unwrap();
+
+        let mut arch = Vec::new();
+        let packed = fs::read(out.join(&names[0])).unwrap();
+        ruzstd::decoding::StreamingDecoder::new(packed.as_slice()).unwrap().read_to_end(&mut arch).unwrap();
+        let info = String::from_utf8_lossy(&arch);
+        for line in ["conflict = old-app\n", "replaces = old-app\n", "provides = old-app\n"] {
+            assert!(info.contains(line), "{line}");
+        }
+        assert!(entries(&arch).contains(&("usr/bin/old-app".into(), 0o777)));
+
+        let deb = fs::read(out.join(&names[1])).unwrap();
+        // The control file is the first of the two archives in it.
+        let len: usize = std::str::from_utf8(&deb[72 + 48..72 + 58]).unwrap().trim().parse().unwrap();
+        let control = unzip(&deb[132..132 + len]);
+        let control = String::from_utf8_lossy(&control);
+        assert!(control.contains("\nConflicts: old-app\nReplaces: old-app\nProvides: old-app\nSection:"));
+
+        // Where the updater of the old version finds it: by its name, in any folder.
+        let there = entries(&unzip(&fs::read(out.join(&names[2])).unwrap()));
+        let old = "some-app-1.2.3-linux-x64/for-older-versions/old-app";
+        assert!(there.contains(&(old.into(), 0o755)), "{there:?}");
+        let names = pack(&config, "x86_64-pc-windows-msvc", &folder.0, &out, None).unwrap();
+        let zip = zip::ZipArchive::new(fs::File::open(out.join(&names[0])).unwrap()).unwrap();
+        let old = "some-app-1.2.3-windows-x64/for-older-versions/old-app.exe";
+        assert!(zip.file_names().any(|n| n.unwrap() == old));
+    }
+
+    #[test]
     fn windows_archive() {
         let (folder, config) = app("windows");
         let names = pack(&config, "aarch64-pc-windows-msvc", &folder.0, &folder.0, None).unwrap();
@@ -584,6 +661,7 @@ deb_depends = ["libudev1"]
             ("id = \"SomeApp\"", "id = \"a\\\\b\""),
             ("name = \"Some App\"", "name = \"a\\nb\""),
             ("[linux]", "[linux]\ntypo = 1"),
+            ("[linux]", "[formerly]\nname = \"Old\"\nprogram = \"some-app\"\n[linux]"),
         ] {
             fs::write(folder.0.join("tidy.toml"), TOML.replacen(from, to, 1)).unwrap();
             assert!(Config::read(&folder.0).is_err(), "{to}");

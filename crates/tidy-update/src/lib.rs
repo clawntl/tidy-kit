@@ -4,7 +4,7 @@
 //! ```no_run
 //! use tidy_update::{App, Progress, Updater};
 //!
-//! let app = App::new("clawntl/can-bench", "can-bench", env!("CARGO_PKG_VERSION"));
+//! let app = App::new("clawntl/TidyCAN", "tidycan", env!("CARGO_PKG_VERSION"));
 //! let mut updater = Updater::new(app);
 //! updater.check(|| ());
 //! // Later, for example once per frame:

@@ -10,9 +10,9 @@
 //! let mut args: Vec<String> = std::env::args().skip(1).collect();
 //! let shot = Shot::from_args(&mut args);
 //! // What is left in `args` is the app's own.
-//! Start::new("CAN Bench", "can-bench")
+//! Start::new("TidyCAN", "tidycan")
 //!     .size([1280.0, 800.0], [900.0, 560.0])
-//!     .running("CanBench.Running")
+//!     .running("TidyCAN.Running")
 //!     .one_window()
 //!     .shot(shot)
 //!     .run(|cc| {

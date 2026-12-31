@@ -229,9 +229,11 @@ pub fn remove_data(app: &App, folders: &[PathBuf]) -> Result<(), String> {
             }
         }
         // `files.rs` of `tidy-update` names them.
-        let start = format!("tidy-update-{}-", app.program);
+        let programs = [Some(&app.program), app.formerly.as_ref().map(|f| &f.program)];
+        let starts: Vec<_> = programs.into_iter().flatten().map(|p| format!("tidy-update-{p}-")).collect();
         for entry in fs::read_dir(base.join("Temp")).into_iter().flatten().flatten() {
-            if entry.file_name().to_string_lossy().starts_with(&start) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if starts.iter().any(|s| name.starts_with(s)) {
                 // The installer in it may be the one that runs.
                 let _ = fs::remove_dir_all(entry.path());
             }
