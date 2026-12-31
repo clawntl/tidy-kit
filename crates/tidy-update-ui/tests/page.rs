@@ -94,7 +94,8 @@ fn from_the_look_to_the_choice() {
     // Taller than the list of three: all are there.
     w.get_by_label("0.9.0").click();
     w.run();
-    w.get_by_label("What's new in 0.9.0");
+    w.get_by_label("What's new");
+    w.get_by_label("20 December 2026");
     w.get_by_label("First");
 }
 
@@ -116,7 +117,7 @@ fn a_new_version_is_announced_once() {
         },
         state,
     );
-    const TITLE: &str = "Tool 1.0.0 is available";
+    const TITLE: &str = "Update available";
     let end = Instant::now() + Duration::from_secs(30);
     // Not `run`: the next look is due in hours, which it would wait for.
     while w.query_by_label(TITLE).is_none() {
@@ -126,7 +127,8 @@ fn a_new_version_is_announced_once() {
     }
     let steps = |w: &mut Harness<State>| (0..40).for_each(|_| w.step());
     steps(&mut w);
-    w.get_by_label("You have version 0.9.0.");
+    w.get_by_label("1.0.0");
+    w.get_by_label("21 December 2026");
     w.get_by_label("Faster");
     w.get_by_label("Update now");
     w.get_by_label("Later").click();

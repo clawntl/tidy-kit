@@ -184,8 +184,7 @@ impl Updates {
         let chosen = releases.iter().find(|r| Some(&r.tag) == self.chosen.as_ref());
         let this = || releases.iter().find(|r| self.updater.is_current(r));
         if let Some(release) = chosen.or(newer.as_ref()).or_else(this) {
-            let title = format!("What's new in {}", release.name());
-            tidy_ui::card(ui, Some(&title), |ui| {
+            tidy_ui::card(ui, Some("What's new"), |ui| {
                 ui.add_space(6.0);
                 scroll(ui, (ui.available_height() - 20.0).max(100.0), release);
                 ui.add_space(6.0);
@@ -242,16 +241,12 @@ impl Updates {
         };
         let mut open = true;
         let mut close = false;
-        let title = format!("{} {} is available", self.name, r.name());
-        tidy_ui::dialog(ui, &title, 440.0, &mut open, |ui| {
-            tidy_ui::note(ui, &format!("You have version {}.", self.updater.app().version));
-            ui.add_space(8.0);
-            tidy_ui::groove(ui, |ui| {
-                egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
-                    scroll(ui, 260.0, &r);
-                });
-            });
-            ui.add_space(8.0);
+        tidy_ui::dialog(ui, "Update available", 520.0, &mut open, |ui| {
+            ui.add_space(4.0);
+            // Not higher than the window.
+            let room = ui.ctx().content_rect().height() - 220.0;
+            scroll(ui, room.clamp(120.0, 440.0), &r);
+            ui.add_space(12.0);
             let managed = matches!(self.updater.kind(), Kind::Managed(_));
             let error = match &progress {
                 Progress::Failed(e) if self.by_hand => Some(e.to_string()),
@@ -447,7 +442,7 @@ fn scroll(ui: &mut Ui, height: f32, release: &Release) {
         .show(ui, |ui| {
             // Clear of the bar.
             ui.set_max_width(ui.available_width() - 8.0);
-            notes::show(ui, &release.notes);
+            notes::show(ui, release);
         });
 }
 

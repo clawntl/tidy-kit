@@ -24,14 +24,15 @@ Keep to these rules; the owner chose them:
 
 - **Sunk** (`Theme::groove`) holds a value or a choice: lists, tabs, fields, tracks. The chosen one is a raised plate in it. Lists are one groove without a box around each line.
 - **Raised** (`Theme::control`) is there to press. A button or a field never has the colour of what is behind it.
-- **Blue** is for what is chosen (`accent`) and for the one main action (`primary`). Nothing else.
+- **Blue** is for what is chosen (`accent`) and for the one main action (`primary`). Nothing else, apart from release notes (below).
 - **What floats** (open lists, dialogs, the card of a `stage`) lets the page show through (`see_through`). The window itself is solid.
 - A picture with settings goes at the left and its options in one column at the right (`beside`), so that nothing covers the picture. The middle of the card is next to the middle of the picture.
 - Many settings of the same kind are one calm line each (`picture_row` with `level`): no box around each value, and rare choices as an `icon_toggle`.
 - The panel of an icon next to the clock is laid out like the quick settings of Windows 11 (`quick.rs`): `tiles` in rows of three with their names below (a row that is not full is in the middle; pages go sideways; `edit_tiles` arranges them, opened with `Glyph::Pen` in the footer), then `slider_line`s, then the `footer` of `tidy-tray` with how things are at the left and Settings and Quit at the right. A tile that is on is filled with `primary`. What the panel is about, if there are several, is chosen on one line above (`strip`), not with tiles. The choices of a tile are a page of their own in the panel (`back`), never something that opens over it.
-- What is connected or running goes into the `status_bar` along the bottom of the window. Green (`good`) is only for its dots.
+- What is connected or running goes into the `status_bar` along the bottom of the window. Green (`good`) is only for its dots, and in release notes.
 - Handles of sliders and switches are round. The dark theme is dark grey, not black.
 - Movement is short and quiet (`motion.rs`, 0.16 s at most) and never has to be waited for: new content fades in (`appear`), a card glides to its new height, highlights fade. What did not change stays still. All of it stops when `animation_time` is zero, which `tidy-app` sets when animations are off in Windows, and for `--screenshot`.
+- Release notes (`notes.rs` of `tidy-update-ui`) are like a document, which the owner chose from many: the version large, then the groups New (`good`), Improved (`accent`) and Fixed (`warning`), and in them a bold title for each change with one short sentence below it. No boxes, no tables, much room. Write the `CHANGELOG.md` of every app that way (README, "Release an app").
 - Texts are short, plain and professional: "Other applications", "System"; not "Everything else", "Like Windows".
 
 ## Rules for the code

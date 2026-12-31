@@ -98,6 +98,8 @@ pub mod size {
     pub const TITLE: f32 = 14.0;
     /// A page's heading.
     pub const HEADING: f32 = 20.0;
+    /// The one thing that a card is about, such as the number of a version.
+    pub const DISPLAY: f32 = 26.0;
 }
 
 impl Theme {

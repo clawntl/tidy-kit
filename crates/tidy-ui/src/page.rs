@@ -246,7 +246,7 @@ pub fn dialog<R>(
     }
     let t = Theme::of(ui.ctx());
     // Text over text: less shows through than of a card.
-    let frame = Theme { see_through: 0.4 * t.see_through, ..t }.glass_frame().inner_margin(Margin::same(18));
+    let frame = Theme { see_through: 0.15 * t.see_through, ..t }.glass_frame().inner_margin(Margin::same(18));
     let shown = egui::Modal::new(egui::Id::unique(("tidy-dialog", title)))
         .frame(frame)
         .backdrop_color(t.shadow.gamma_multiply(0.6))

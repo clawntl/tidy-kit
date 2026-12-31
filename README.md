@@ -105,7 +105,21 @@ An app with a window starts without it with `Start::hidden`, and puts it away an
 
 1. Copy [`sample/tidy.toml`](sample/tidy.toml) into the app's repository and fill it in. It names the app, its icons and the files that go with it.
 2. Add the workflow that is shown at the top of [`app.yml`](.github/workflows/app.yml). Every push then tests the app and makes all its files.
-3. Write what is new under `## Unreleased` in `CHANGELOG.md`.
+3. Write what is new under `## Unreleased` in `CHANGELOG.md`, for people who use the app: a short title and at most one short sentence for each change. The app's update dialog shows it like that.
+
+   ```markdown
+   ## Unreleased
+
+   ### New
+   - **Dark theme**: Follows the system, or choose it in the settings.
+
+   ### Improved
+   - **Faster start**: The window opens at once.
+
+   ### Fixed
+   - **Lost settings**: They stay when the computer loses power.
+   ```
+
 4. On GitHub: Actions, Build, "Run workflow", and choose which part of the version to raise. That publishes the release with these notes, a table of the files and `SHA256SUMS`.
 
 | File | For |

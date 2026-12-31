@@ -2,8 +2,12 @@
 //! of the kit.
 
 use tidy_ui::egui::text::{LayoutJob, TextFormat};
-use tidy_ui::egui::{self, Color32, FontId, RichText, Ui};
+use tidy_ui::egui::{self, Color32, FontId, RichText, Sense, Ui, vec2};
 use tidy_ui::{Theme, size, theme};
+use tidy_update::Release;
+
+/// Height of a line: more than usual, as this is to be read.
+const LINE: f32 = 20.0;
 
 /// A piece of the notes.
 #[derive(Debug, PartialEq)]
@@ -64,35 +68,98 @@ fn blocks(markdown: &str) -> Vec<Block> {
     blocks
 }
 
-/// Shows them.
-pub(crate) fn show(ui: &mut Ui, markdown: &str) {
+/// Shows what is new in a release: its number and date, then its notes.
+pub(crate) fn show(ui: &mut Ui, release: &Release) {
     let t = Theme::of(ui.ctx());
-    let blocks = blocks(markdown);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        ui.label(RichText::new(release.name()).font(theme::semibold(size::DISPLAY)).color(t.text));
+        if let Some(date) = date(&release.date) {
+            ui.label(RichText::new(date).color(t.dim));
+        }
+    });
+    let blocks = blocks(&release.notes);
     if blocks.is_empty() {
+        ui.add_space(8.0);
         tidy_ui::note(ui, "This release has no notes.");
-        return;
     }
-    ui.spacing_mut().item_spacing.y = 6.0;
+    // Of the group that the next items are in.
+    let mut mark = t.dim;
     for (i, block) in blocks.iter().enumerate() {
+        ui.add_space(match block {
+            Block::Title(_) => 20.0,
+            _ => 12.0,
+        });
         match block {
             Block::Title(title) => {
-                if i > 0 {
-                    ui.add_space(6.0);
-                }
-                ui.label(RichText::new(title).font(theme::semibold(size::BODY)).color(t.text));
+                let color = kind(&t, title);
+                mark = color.unwrap_or(t.dim);
+                let text = RichText::new(title).font(theme::semibold(size::TITLE));
+                ui.label(text.color(color.unwrap_or(t.text)));
             }
             Block::Item(deep, item) => {
                 ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.add_space(2.0 + 14.0 * *deep as f32);
-                    ui.label(RichText::new("\u{2022}").color(t.dim));
-                    line(ui, item, t.text);
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    ui.add_space(14.0 * *deep as f32);
+                    let (dot, _) = ui.allocate_exact_size(vec2(6.0, LINE), Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 2.5, mark);
+                    ui.vertical(|ui| match titled(item) {
+                        Some((title, rest)) => {
+                            let title = RichText::new(plain(title)).font(theme::semibold(size::TITLE));
+                            ui.label(title.color(t.text).line_height(Some(LINE)));
+                            if !rest.is_empty() {
+                                line(ui, rest, t.dim);
+                            }
+                        }
+                        None => line(ui, item, t.text),
+                    });
                 });
             }
             Block::Text(text) => line(ui, text, t.text),
             Block::Table(rows) => table(ui, i, rows),
         }
     }
+}
+
+/// The colour of a group of changes, by its title.
+fn kind(t: &Theme, title: &str) -> Option<Color32> {
+    match title.to_ascii_lowercase().as_str() {
+        "new" | "added" | "features" => Some(t.good),
+        "improved" | "changed" | "changes" => Some(t.accent),
+        "fixed" | "fixes" | "bug fixes" => Some(t.warning),
+        _ => None,
+    }
+}
+
+/// An item that starts with a bold title, and what comes after that.
+fn titled(item: &str) -> Option<(&str, &str)> {
+    let (title, rest) = item.strip_prefix("**")?.split_once("**")?;
+    // A bold word in a sentence is no title.
+    let ends = rest.is_empty() || rest.starts_with([':', '.']) || title.ends_with([':', '.']);
+    let clean = |s: &'_ str| -> usize { s.len() - s.trim_start_matches([':', '.', ' ']).len() };
+    ends.then(|| (title.trim_end_matches([':', '.']), &rest[clean(rest)..]))
+}
+
+/// `2026-12-31` as `31 December 2026`.
+fn date(date: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let mut parts = date.split('-').map(|p| p.parse::<usize>().ok());
+    let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+    Some(format!("{day} {} {year}", MONTHS.get(month.checked_sub(1)?)?))
 }
 
 fn table(ui: &mut Ui, id: usize, rows: &[Vec<String>]) {
@@ -118,7 +185,8 @@ fn line(ui: &mut Ui, text: &str, color: Color32) {
 /// With what is `**bold**` in it bold.
 fn job(text: &str, color: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
-    let format = |font_id: FontId| TextFormat { font_id, color, ..TextFormat::default() };
+    let format =
+        |font_id: FontId| TextFormat { font_id, color, line_height: Some(LINE), ..TextFormat::default() };
     // Signs without a second one are only text.
     let parts: Vec<&str> = text.split("**").collect();
     if parts.len().is_multiple_of(2) {
@@ -160,6 +228,17 @@ mod tests {
         assert_eq!(plain("a [b](c"), "a [b](c");
         assert_eq!(job("a **b** c", Color32::WHITE).text, "a b c");
         assert_eq!(job("2 ** 3", Color32::WHITE).text, "2  3");
+    }
+
+    #[test]
+    fn titles_and_dates() {
+        assert_eq!(titled("**Lag**: gone. Really."), Some(("Lag", "gone. Really.")));
+        assert_eq!(titled("**Lag.** Gone."), Some(("Lag", "Gone.")));
+        assert_eq!(titled("**Lag**"), Some(("Lag", "")));
+        assert_eq!(titled("**Lag** is gone."), None);
+        assert_eq!(titled("No **lag**"), None);
+        assert_eq!(date("2026-12-31").as_deref(), Some("31 December 2026"));
+        assert_eq!((date(""), date("2026-13-01")), (None, None));
     }
 
     #[test]
