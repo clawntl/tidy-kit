@@ -1,6 +1,7 @@
 //! Small pictures in front of names.
 
-use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, TextureId, Ui, pos2, vec2};
+use egui::emath::TSTransform;
+use egui::{Color32, CornerRadius, Pos2, Rect, Shape, Stroke, StrokeKind, TextureId, Ui, pos2, vec2};
 
 use crate::faded;
 
@@ -94,20 +95,62 @@ impl From<Glyph> for Icon {
     }
 }
 
+/// Paints shapes of an icon from (0, 0) to ([`SIDE`], [`SIDE`]) where they belong.
+struct Pen<'a> {
+    ui: &'a Ui,
+    place: TSTransform,
+}
+
+impl Pen<'_> {
+    fn add(&self, shape: impl Into<Shape>) {
+        let mut shape = shape.into();
+        shape.transform(self.place);
+        self.ui.painter().add(shape);
+    }
+
+    fn line(&self, points: Vec<Pos2>, stroke: Stroke) {
+        self.add(Shape::line(points, stroke));
+    }
+
+    fn line_segment(&self, ends: [Pos2; 2], stroke: Stroke) {
+        self.add(Shape::line_segment(ends, stroke));
+    }
+
+    fn circle_stroke(&self, middle: Pos2, radius: f32, stroke: Stroke) {
+        self.add(Shape::circle_stroke(middle, radius, stroke));
+    }
+
+    fn circle_filled(&self, middle: Pos2, radius: f32, ink: Color32) {
+        self.add(Shape::circle_filled(middle, radius, ink));
+    }
+
+    fn rect_stroke(&self, rect: Rect, corners: CornerRadius, stroke: Stroke, kind: StrokeKind) {
+        self.add(Shape::rect_stroke(rect, corners, stroke, kind));
+    }
+}
+
 /// Paints an icon in the middle of `rect`.
 pub(crate) fn paint(ui: &Ui, rect: Rect, icon: Icon, ink: Color32) {
-    let rect = Rect::from_center_size(rect.center(), vec2(SIDE, SIDE));
+    paint_sized(ui, rect, icon, ink, SIDE);
+}
+
+/// Paints an icon in the middle of `rect`, `side` wide and high.
+pub(crate) fn paint_sized(ui: &Ui, rect: Rect, icon: Icon, ink: Color32, side: f32) {
     let glyph = match icon {
         Icon::Glyph(g) => g,
         Icon::Image(id) => {
             let all = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-            ui.painter().image(id, rect, all, faded(ui, Color32::WHITE));
+            let place = Rect::from_center_size(rect.center(), vec2(side, side));
+            ui.painter().image(id, place, all, faded(ui, Color32::WHITE));
             return;
         }
     };
-    let p = ui.painter();
-    let line = Stroke::new(1.4, ink);
-    let at = |x: f32, y: f32| rect.min + vec2(x, y);
+    // Drawn at its usual size, then made larger. Its lines get thicker too, but less so.
+    let scale = side / SIDE;
+    let place = TSTransform::new(rect.center().to_vec2() - vec2(side, side) / 2.0, scale);
+    let p = Pen { ui, place };
+    let line = Stroke::new(1.4 / scale.sqrt(), ink);
+    let at = |x: f32, y: f32| pos2(x, y);
     let lines = |points: &[(f32, f32)]| {
         p.line(points.iter().map(|q| at(q.0, q.1)).collect(), line);
     };

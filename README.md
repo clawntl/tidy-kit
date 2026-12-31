@@ -3,7 +3,7 @@
 What the author's desktop apps share: their look, for [egui](https://github.com/emilk/egui) 0.38, how they start, keep their settings and update themselves, and how their releases and installers are made.
 
 - **`tidy-theme`**: colours (light and dark), sizes and fonts.
-- **`tidy-ui`**: buttons, switches, segments, tabs, sliders, dropdowns, search fields, lists, icons, the parts of a settings page (sidebar, heading, card, row, stage, beside, columns, dialog, footer, status bar), and those of a quick panel (a strip for what it is about, tiles, sliders with a small button at each end).
+- **`tidy-ui`**: buttons, switches, segments, tabs (with an icon above each name), sliders, dropdowns, search fields, lists, icons, the parts of a settings page (sidebar, heading, card, row, stage, beside, columns, dialog, footer, status bar), and those of a quick panel (a strip for what it is about, tiles, sliders with a small button at each end).
 - **`tidy-update`**: finds, checks and installs new versions from GitHub releases, on Windows, Linux and macOS. No user interface, no egui.
 - **`tidy-update-ui`**: tells the user about a new version, with a dialog, a button in the list of pages and a line in the tray panel, and has the page for it: update button, progress, release notes, stable or preview, and a list of all versions.
 - **`tidy-app`**: starts an app: its window and icon, one window at a time, start with Windows, and `--screenshot page.png` for tests.

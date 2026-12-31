@@ -33,7 +33,7 @@ Each app's own `CLAUDE.md` has this rule as well, because work on an app does no
 
 Keep to these rules; the owner chose them:
 
-- **Sunk** (`Theme::groove`) holds a value or a choice: lists, tabs, fields, tracks. The chosen one is a raised plate in it. Lists are one groove without a box around each line.
+- **Sunk** (`Theme::groove`) holds a value or a choice: lists, tabs, fields, tracks. The chosen one is a raised plate in it. Lists are one groove without a box around each line. Tabs that divide a page have an icon above each name (`icon_tabs`); a choice in a setting has only names (`segments`).
 - **Raised** (`Theme::control`) is there to press. A button or a field never has the colour of what is behind it.
 - **Blue** is for what is chosen (`accent`) and for the one main action (`primary`). Nothing else, apart from release notes (below).
 - **What floats** (open lists, dialogs, the card of a `stage`) lets the page show through (`see_through`). The window itself is solid.

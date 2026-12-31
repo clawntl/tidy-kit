@@ -40,6 +40,30 @@ fn a_switch_and_a_choice() {
 }
 
 #[test]
+fn tabs_with_pictures() {
+    let mut w = window('a', |ui, s| {
+        let tabs = [
+            ('a', Glyph::Picture, "Picture"),
+            ('b', Glyph::Drop, "Colour"),
+            ('c', Glyph::Gear, "A longer one"),
+        ];
+        tidy_ui::icon_tabs(ui, s, &tabs);
+    });
+    w.run();
+    let widths = ["Picture", "Colour", "A longer one"].map(|name| w.get_by_label(name).rect().width());
+    assert!(widths.iter().all(|x| (x - widths[0]).abs() < 0.01), "{widths:?}");
+    w.get_by_label("Colour").click();
+    w.run();
+    assert_eq!(*w.state(), 'b');
+    // With the keyboard too.
+    w.get_by_label("A longer one").focus();
+    w.run();
+    w.key_press(egui::Key::Enter);
+    w.run();
+    assert_eq!(*w.state(), 'c');
+}
+
+#[test]
 fn a_slider_moves_and_returns() {
     let mut w = window(1f32, |ui, v| {
         tidy_ui::slider(ui, "Speed", v, 0.1..=5.0);

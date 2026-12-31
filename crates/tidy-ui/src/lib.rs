@@ -28,8 +28,8 @@ mod page;
 mod quick;
 
 pub use controls::{
-    Button, Choice, amount, button, button_enabled, dropdown, icon_button, icon_toggle, level, picker,
-    search, segments, slider, switch, tabs, text_field, wide_button,
+    Button, Choice, amount, button, button_enabled, dropdown, icon_button, icon_tabs, icon_toggle, level,
+    picker, search, segments, slider, switch, tabs, text_field, wide_button,
 };
 pub use icon::{Glyph, Icon};
 pub use list::{Row, group, list, list_row};

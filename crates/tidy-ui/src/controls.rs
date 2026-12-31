@@ -122,19 +122,35 @@ pub fn switch(ui: &mut Ui, name: &str, on: &mut bool) -> Response {
 
 /// A choice of a few, side by side in one groove. True if it changed.
 pub fn segments<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+    let options: Vec<_> = options.iter().map(|(option, text)| (option, None, *text)).collect();
+    choice(ui, value, &options, size::CONTROL + 2.0)
+}
+
+/// The groove of [`segments`] and [`icon_tabs`]. With pictures, all parts are equally wide.
+fn choice<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(&T, Option<Icon>, &str)],
+    height: f32,
+) -> bool {
+    /// The least width of a part with a picture.
+    const TAB: f32 = 84.0;
     let t = Theme::of(ui.ctx());
     const EDGE: f32 = 3.0;
     let font = regular(size::BODY);
-    let widths: Vec<f32> = options.iter().map(|o| width_of(ui, o.1, font.clone()) + 28.0).collect();
+    let mut widths: Vec<f32> = options.iter().map(|o| width_of(ui, o.2, font.clone()) + 28.0).collect();
+    if options.iter().any(|o| o.1.is_some()) {
+        let widest = widths.iter().copied().fold(TAB, f32::max);
+        widths.fill(widest);
+    }
     let total = widths.iter().sum::<f32>();
     let shrink = ((ui.available_width() - 2.0 * EDGE) / total).min(1.0);
-    let (rect, whole) =
-        ui.allocate_exact_size(vec2(total * shrink + 2.0 * EDGE, size::CONTROL + 2.0), Sense::hover());
+    let (rect, whole) = ui.allocate_exact_size(vec2(total * shrink + 2.0 * EDGE, height), Sense::hover());
     ui.painter().rect_filled(rect, size::GROOVE_RADIUS, faded(ui, t.groove));
     let mut parts = Vec::new();
     let mut changed = false;
     let mut x = rect.left() + EDGE;
-    for (i, ((option, text), width)) in options.iter().zip(widths).enumerate() {
+    for (i, (&(option, picture, text), width)) in options.iter().zip(widths).enumerate() {
         let part = Rect::from_x_y_ranges(x..=x + width * shrink, rect.top() + EDGE..=rect.bottom() - EDGE);
         x = part.right();
         let response = ui.interact(part, whole.id.with(i), Sense::click());
@@ -142,9 +158,9 @@ pub fn segments<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T,
             *value = option.clone();
             changed = true;
         }
-        parts.push((part, response, *text));
+        parts.push((part, response, picture, text));
     }
-    let chosen = options.iter().position(|o| o.0 == *value);
+    let chosen = options.iter().position(|o| *o.0 == *value);
     if let Some(i) = chosen {
         // Slides to its place.
         let to = parts[i].0;
@@ -153,13 +169,21 @@ pub fn segments<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T,
         let left = rect.left() + from;
         plate(ui, Rect::from_x_y_ranges(left..=left + width, to.y_range()), size::RADIUS, t.plate);
     }
-    for (i, (part, response, text)) in parts.into_iter().enumerate() {
+    for (i, (part, response, picture, text)) in parts.into_iter().enumerate() {
         let on = chosen == Some(i);
         let calm = t.dim.lerp_to_gamma(t.text, glow(ui, &response, "hover", response.hovered()));
         let ink = calm.lerp_to_gamma(t.accent, glow(ui, &response, "on", on));
         let room = part.width() - 8.0;
         let text_width = width_of(ui, text, font.clone()).min(room) + 1.0;
-        let inner = Rect::from_center_size(part.center(), vec2(text_width, part.height()));
+        let mut line = part;
+        if let Some(picture) = picture {
+            let above;
+            (above, line) = part.split_top_bottom_at_y(part.top() + 7.0 + size::TAB_ICON);
+            let above = above.with_min_y(part.top() + 7.0);
+            icon::paint_sized(ui, above, picture, faded(ui, ink), size::TAB_ICON);
+            line.max.y -= 2.0;
+        }
+        let inner = Rect::from_center_size(line.center(), vec2(text_width, line.height()));
         paint_line(ui, inner, text, font.clone(), faded(ui, ink));
         focus_ring(ui, &response, part, f32::from(size::RADIUS));
         hand(ui, &response);
@@ -171,6 +195,20 @@ pub fn segments<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T,
 /// [`segments`] that choose what the rest of the page shows, with room below.
 pub fn tabs<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
     let changed = segments(ui, value, options);
+    ui.add_space(6.0);
+    changed
+}
+
+/// [`tabs`] with a picture above each name. This is how the pages of an app are
+/// divided; [`segments`] are for a setting.
+pub fn icon_tabs<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, impl Into<Icon> + Copy, &str)],
+) -> bool {
+    let options: Vec<_> =
+        options.iter().map(|(option, picture, text)| (option, Some((*picture).into()), *text)).collect();
+    let changed = choice(ui, value, &options, size::TABS);
     ui.add_space(6.0);
     changed
 }
