@@ -12,6 +12,8 @@
 //!   program is an error.
 //! - `--no-start`: does not start the app.
 //! - `--log=<file>`: writes down what happened.
+//! - `/VERYSILENT`, `/CURRENTUSER`, `/ALLUSERS`, `/LOG=<file>` and the others
+//!   that the updater of an app with an Inno Setup installer uses: the same.
 //!
 //! The exit code is 0 if it worked, 1 if not, 2 if the user said no, and 5 if
 //! the app did not close. An unknown option is an error, and nothing happens.
