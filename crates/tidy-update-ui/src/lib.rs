@@ -186,7 +186,8 @@ impl Updates {
         if let Some(release) = chosen.or(newer.as_ref()).or_else(this) {
             tidy_ui::card(ui, Some("What's new"), |ui| {
                 ui.add_space(6.0);
-                scroll(ui, (ui.available_height() - 20.0).max(100.0), release);
+                // Without what comes below them, or a page that scrolls would too.
+                scroll(ui, (ui.available_height() - 28.0).max(100.0), release);
                 ui.add_space(6.0);
             });
         }

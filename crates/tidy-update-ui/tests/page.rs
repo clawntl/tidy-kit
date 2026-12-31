@@ -31,7 +31,7 @@ fn server() -> String {
     };
     let body = format!(
         "[{},{},{}]",
-        release("v1.1.0-beta.1", true, 22, "# Early"),
+        release("v1.1.0-beta.1", true, 22, &format!("# Early{}", "\\n- One more".repeat(60))),
         release("v1.0.0", false, 21, "- **Faster**"),
         release("v0.9.0", false, 20, "First")
     );
@@ -97,6 +97,35 @@ fn from_the_look_to_the_choice() {
     w.get_by_label("What's new");
     w.get_by_label("20 December 2026");
     w.get_by_label("First");
+}
+
+/// Long notes scroll by themselves, not also the page around them.
+#[test]
+fn one_scroll_bar() {
+    let mut app = App::new("me/tool", "tool", "1.0.0");
+    app.api = server();
+    let options = Options { preview: true, ..Options::default() };
+    let state = (State { updates: Updates::new("Tool", app), options, ready: false }, 0.0);
+    let mut w = Harness::builder().with_size([900.0, 700.0]).build_ui_state(
+        |ui: &mut egui::Ui, (s, over): &mut (State, f32)| {
+            if !std::mem::replace(&mut s.ready, true) {
+                tidy_ui::theme::install(ui.ctx());
+                return;
+            }
+            s.updates.poll(ui.ctx(), &s.options);
+            let page = egui::ScrollArea::vertical().show(ui, |ui| s.updates.page(ui, &mut s.options));
+            *over = page.content_size.y - page.inner_rect.height();
+        },
+        state,
+    );
+    let end = Instant::now() + Duration::from_secs(30);
+    while w.query_by_label("Early").is_none() {
+        assert!(Instant::now() < end);
+        w.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    (0..10).for_each(|_| w.step());
+    assert!(w.state().1 <= 0.0, "{} too high", w.state().1);
 }
 
 /// Without the page: the dialog comes by itself, once, and with the button.
