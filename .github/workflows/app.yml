@@ -1,7 +1,7 @@
 name: app
 
-# Tests an app, makes its release files for Windows, Linux and macOS, and
-# publishes them. For apps with a `tidy.toml` (see sample/tidy.toml). In the
+# Tests an app, makes its release files for Windows and Linux (and for macOS, if
+# it asks for that), and publishes them. For apps with a `tidy.toml` (see sample/tidy.toml). In the
 # app's repository, .github/workflows/build.yml:
 #
 #   name: Build
@@ -41,9 +41,9 @@ on:
         type: string
         default: ''
       macos:
-        description: Also build for macOS, whose machines are slow to get
+        description: Also build for macOS. GitHub's Macs are often not to be had, and then the release waits for them or fails
         type: boolean
-        default: true
+        default: false
       kit:
         description: Which commit or branch of tidy-kit makes the files
         type: string

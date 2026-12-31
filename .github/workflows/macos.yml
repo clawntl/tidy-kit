@@ -1,9 +1,8 @@
 name: macos
-# Apart from the other tests, so that they do not wait for a Mac.
+# Only by hand (Actions, macos, Run workflow): GitHub's Macs are often not to be
+# had for hours, and the runs end as failed. No app is released for macOS.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -13,6 +12,7 @@ jobs:
       contents: write
     with:
       directory: sample
+      macos: true
       kit: ${{ github.sha }}
 
   sample-macos:
